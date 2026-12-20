@@ -20,20 +20,23 @@ const wearableOrder = {
  rare: standardWear,
  epic: 'weapon shield dagger head shoulderR shoulderL chest belt legsR legsL kneesR kneesL bootR bootL enchant decor',
  mythic: 'weapon shield dagger head shoulderL shoulderR chest belt legsL legsR kneesL kneesR bootL bootR decor enchant',
+ legendary: standardWear,
+ ultra: standardWear,
+ unreal: standardWear,
 };
 const gearFit={
  head:[108,-7,96,78], chest:[88,73,110,108], shoulderL:[169,70,47,45], shoulderR:[55,67,71,58],
  belt:[99,169,89,29], legs:[66,177,166,80], legsL:[150,179,80,79], legsR:[65,178,88,77],
  kneesL:[196,234,48,51], kneesR:[59,237,48,48], bootL:[200,276,89,122], bootR:[0,274,84,126],
  weapon:[243,41,111,159], dagger:[21,126,59,82], shield:[-25,137,113,103],
- enchant:[25,167,29,31], decor:[107,57,75,65],
+ enchant:[233,151,22,29], decor:[107,57,75,65],
 };
 function fittedGearMarkup(kind, rarity){
  const order=wearableOrder[wearIds[rarity]]?.split(' ');
  if(!order)return '';
  const image='items-'+wearIds[rarity]+'-wear.webp';
  const fit=(part, cellPart=part, half=0)=>{
-  const i=order.indexOf(cellPart),rect=gearFit[part];
+  const i=order.indexOf(cellPart),rect=part==='weapon'&&rarity===3?[224,43,58,156]:gearFit[part];
   if(i<0||!rect)return '';
   const [x,y,width,height]=rect;
   const cell=128,sx=i%4*cell+(half===2?64:0),sy=Math.floor(i/4)*cell;

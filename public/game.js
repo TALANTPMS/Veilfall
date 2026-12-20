@@ -99,17 +99,19 @@ const foeThreat=h=>S.enemyThreats?.[h.id]||'unknown';
 const enemyThreat=h=>({low:'Низкая',even:'Равный',danger:'Опасный'})[foeThreat(h)]||'Неизвестно';
 const abilityNames={bleed:'Кровотечение',burn:'Ожог',double:'Двойной удар'};
 const enemyMark=h=>[`Ур. ${h.level}`,enemyThreat(h),h.armor>0?`Броня ${h.armor}`:'',abilityNames[h.ability]].filter(Boolean).join(' · ');
+const damageSpan=h=>Number.isInteger(h.minDamage)&&h.minDamage!==h.maxDamage?h.minDamage+'–'+h.maxDamage:(h.attack??0);
+const enemyDetails=h=>enemyMark(h)+' · Урон '+damageSpan(h);
 const afflictionMark=h=>Object.entries(h.afflictions||{}).filter(([key])=>abilityNames[key]).map(([key,v])=>`${abilityNames[key]}: ${v.turns}`).join(' · ');
 function combatant(h,i,group){
  const enemy=!!h.type,n=group.length,m=enemy?null:partyMember(h.id),x=n===1?28:n===2?[34,16][i]:[40,25,10][i];
  const name=n===1&&!enemy?'':`<small class="tag">${h.name}</small>`;
  return `<div id="${h.id}" class="actor ${h.type||'human'} n${n} ${!h.hp?'fallen':''} ${h.id===S.battle.turn?'turn':''}" style="left:${enemy?100-x:x}%;--player:${i};z-index:${4-i}">
- ${name}${enemy?`<img src="${h.type}.webp" alt="${h.name}">`:figure(m.gear)}${enemy?`<small class="enemyMark threat-${foeThreat(h)}" title="${h.name} · ${enemyMark(h)}" aria-label="${h.name} · ${enemyMark(h)}">${enemyMark(h)}</small>`:''}${h.shield?'<div class="ward"></div>':''}</div>`
+ ${name}${enemy?`<img src="${h.type}.webp" alt="${h.name}">`:figure(m.gear)}${enemy?`<small class="enemyMark threat-${foeThreat(h)}" title="${h.name} · ${enemyDetails(h)}" aria-label="${h.name} · ${enemyDetails(h)}">${enemyMark(h)}</small>`:''}${h.shield?'<div class="ward"></div>':''}</div>`
 }
 function health(h){
  const hero=!h.type,m=hero?partyMember(h.id):null,afflicted=hero?afflictionMark(h):'';
  return `<div class="health ${hero?'ally':'foe'} ${S.battle.turn===h.id?'now':''}"><div class="face">${hero?figure(m.gear,true):`<img src="${h.type}.webp" alt="">`}</div>
- <div class="vital"><div class="name"><b>${h.name}</b>${h.shield?`<span>+${h.shield} щит</span>`:hero?`<span>Ур. ${m.level}</span>`:''}</div><small class="foeLevel ${afflicted?'wounded':''}" ${hero&&!afflicted?'hidden':''} title="${hero?afflicted:enemyMark(h)}">${hero?afflicted:enemyMark(h)}</small>
+ <div class="vital"><div class="name"><b>${h.name}</b>${h.shield?`<span>+${h.shield} щит</span>`:hero?`<span>Ур. ${m.level}</span>`:''}</div><small class="foeLevel ${afflicted?'wounded':''}" ${hero&&!afflicted?'hidden':''} title="${hero?afflicted:enemyDetails(h)}">${hero?afflicted:enemyMark(h)}</small>
  <div class="hp"><i style="width:${100*h.hp/h.maxHp}%"></i><strong>${h.hp} / ${h.maxHp}</strong></div></div></div>`
 }
 function battle(){
@@ -202,7 +204,7 @@ function bag(){
  <div class="equipment">${Object.entries(slots).map(([key,v])=>{
   let it=equipped(key);return btn(it?'item:'+it.id:'slot:'+key,`<span class="slotIcon" style="color:${it?palette[it.rarity]:''}">${(it&&atlasIcon(it))||I(it?.kind||key,21)}</span><span>${v}${it?`<b style="color:${palette[it.rarity]}">${label(it)}</b>`:''}</span>`,key===slot?'focus':'')
  }).join('')}</div></div>
- <div class="attributes">${stat('weapon','Атака '+m.attack)}${stat('shield','Броня '+m.armor)}${stat('heart','HP '+m.maxHp)}</div>
+ <div class="attributes">${stat('weapon','Урон '+damageSpan(m))}${stat('shield','Броня '+m.armor)}${stat('heart','HP '+m.maxHp)}</div>
  <div class="caps">${[m.skills.includes('cleave')?'Меч':'Кулаки',...m.skills.map(s=>skills[s])].join(' · ')}</div></div>
  <div class="panel"><div class="cap">${heading(slot?slots[slot]:'Рюкзак','bag')}${slot?btn('clear','Все вещи','link'):`<b>${items.length}</b>`}</div>
  ${items.map(i=>itemRow(i)).join('')||`<div class="empty">${I(slot||'bag',45)}<h3>${slot?'Нет подходящих вещей':'Рюкзак пуст'}</h3><p>${slot==='pet'?'Ястреб и пёс встречаются с третьей зоны.':'Побеждай на арене или покупай вещи на рынке. Предметы выпадают редко.'}</p>${btn('odds','Шансы добычи')}</div>`}
