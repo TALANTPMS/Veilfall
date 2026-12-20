@@ -10,8 +10,10 @@ import unittest
 from unittest.mock import patch
 from wsgiref.validate import validator
 
+import hosted
 from hosted import HostedGame, PostgresStore, create_app, request
 import server
+from test_chests import FakeBeacon
 
 
 class SnapshotStore:
@@ -159,6 +161,42 @@ class HostedTests(Behavior, unittest.TestCase):
         self.assertFalse(json.loads(finished)['battle']['active'])
         self.assertGreater(json.loads(finished)['me']['wins'], 0)
 
+    def test_chests_survive_between_instances(self):
+        beacon, now = FakeBeacon(), [1000.0]
+
+        def call(endpoint, token='', data=None):
+            status, body = request(self.store, endpoint, token, data or {}, clock=lambda: now[0], beacon=beacon)
+            self.assertEqual(status, 200)
+            return json.loads(body)
+        token = call('login', data={'name': 'Aru'})['token']
+        now[0] += 60
+        sealed = call('state', token)
+        self.assertEqual((sealed['chests'][0]['height'], sealed['items']), (103, []))
+        beacon.tip = 104
+        opened = call('state', token)
+        self.assertEqual(opened['items'][-1]['proof']['hash'], beacon.of(103))
+        beacon.tip += 5
+        self.assertEqual(call('state', token)['items'], opened['items'])
+
+    def test_network_is_used_only_on_vercel_and_not_on_every_request(self):
+        looks = []
+        with patch.object(hosted, '_beacon', None), patch.object(hosted, '_looked', 0), \
+                patch.object(hosted.veil.Beacon, 'refresh', lambda beacon: looks.append(beacon)):
+            self.assertIsNone(hosted.live_beacon())
+            with patch.dict(os.environ, {'VERCEL': '1'}):
+                first = hosted.live_beacon()
+                self.assertIs(hosted.live_beacon(), first)
+            self.assertEqual(len(looks), 1)
+
+    def test_packed_and_older_snapshots_are_readable(self):
+        plain = b'SQLite format 3\0' + bytes(50_000)
+        self.assertEqual(hosted.unpack(hosted.pack(plain)), plain)
+        self.assertLess(len(hosted.pack(plain)), 1000)
+        self.assertEqual(hosted.unpack(memoryview(plain)), plain)
+        self.assertIsNone(hosted.unpack(None))
+        with self.assertRaises(server.GameError):
+            hosted.unpack(hosted.pack(bytes(hosted.MAX_DB + 1)))
+
     def test_failed_save_is_not_reported_as_success(self):
         with patch.object(self.store, 'save', side_effect=RuntimeError('private value')):
             with self.assertLogs(level='ERROR') as logs:
@@ -195,6 +233,31 @@ class RealPostgresTests(Behavior, unittest.TestCase):
             migration = (Path(__file__).parent / 'deploy/vercel-schema.sql').read_text()
             conn.execute(migration)
         self.store = PostgresStore()
+
+    def test_snapshot_is_downloaded_only_after_another_instance_changed_it(self):
+        here, there, read = PostgresStore(), PostgresStore(), []
+        original = PostgresStore.pick_row
+
+        def watched(db, lock, column='image'):
+            read.append(column)
+            return original(db, lock, column)
+        with patch.object(PostgresStore, 'pick_row', staticmethod(watched)):
+            token = json.loads(request(here, 'login', '', {'name': 'Aru'})[1])['token']
+            read.clear()
+            for _ in range(3):
+                request(here, 'state', token, {})
+            self.assertEqual(read, ['xmin::text'] * 3)
+            # A plain snapshot from before packing is accepted, then replaced by a packed one.
+            request(there, 'login', '', {'name': 'Bolat'})
+            read.clear()
+            state = json.loads(request(here, 'state', token, {})[1])
+            self.assertEqual(read, ['xmin::text', 'image'])
+            self.assertEqual(len(state['ranks']['power']), 2)
+            # A failed request must not leave a copy that the database never accepted.
+            before = here.cache
+            with self.assertRaises(server.GameError):
+                request(here, 'state', 'wrong token', {})
+            self.assertEqual(here.cache, before)
 
 
 if __name__ == '__main__':

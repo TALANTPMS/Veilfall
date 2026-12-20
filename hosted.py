@@ -4,14 +4,55 @@ from http import HTTPStatus
 import json
 import logging
 import os
+import threading
 import time
+import zlib
 
 import server
 import payment_relay
+import veil
 
 MAX_BODY = 8192
 MAX_DB = 8 * 1024 * 1024
 MAX_RESPONSE = 4 * 1024 * 1024
+
+
+PACKED = b'VZ1'
+REFRESH = 3  # Seconds between two looks at the testnet from one function instance.
+
+# One per function instance. Every promise and every opened block is stored in the snapshot,
+# so instances may come and go: this only remembers the latest public blocks.
+_beacon, _beacon_lock, _looked = None, threading.Lock(), 0
+
+
+def live_beacon():
+    """The testnet, looked at before the shared snapshot is locked. None outside Vercel."""
+    global _beacon, _looked
+    if os.getenv('VERCEL') != '1':
+        return None
+    with _beacon_lock:
+        if _beacon is None:
+            _beacon = veil.Beacon(thread=False, timeout=2.5)
+        if not _looked or time.monotonic() - _looked >= REFRESH:
+            _beacon.refresh()
+            _looked = time.monotonic()
+    return _beacon
+
+
+def pack(blob):
+    return PACKED + zlib.compress(blob, 1)
+
+
+def unpack(data):
+    """Snapshots saved before packing are plain SQLite files and stay readable."""
+    data = None if data is None else bytes(data)
+    if data is None or not data.startswith(PACKED):
+        return data
+    unpacker = zlib.decompressobj()
+    blob = unpacker.decompress(data[len(PACKED):], MAX_DB + 1)
+    if len(blob) > MAX_DB or not unpacker.eof:
+        raise server.GameError('Превышен лимит хранилища демо', 503)
+    return blob
 
 
 class HostedGame(server.Game):
@@ -35,6 +76,10 @@ class HostedGame(server.Game):
 
 
 class PostgresStore:
+    # (row version, snapshot). The row is locked before the version is compared, and Postgres
+    # gives every committed update a new version, so a stale copy is never used.
+    cache = None
+
     @contextmanager
     def connection(self):
         url = os.getenv('VEILFALL_DATABASE_URL') or os.getenv('DATABASE_URL') or os.getenv('POSTGRES_URL')
@@ -48,8 +93,8 @@ class PostgresStore:
             yield db
 
     @staticmethod
-    def pick_row(db, lock):
-        stmt = 'SELECT image FROM veilfall_demo_state WHERE id = 1'
+    def pick_row(db, lock, column='image'):
+        stmt = f'SELECT {column} FROM veilfall_demo_state WHERE id = 1'
         try:
             with db.transaction():
                 row = db.execute(stmt + (' FOR UPDATE' if lock else '')).fetchone()
@@ -73,7 +118,7 @@ class PostgresStore:
     def ready(self):
         with self.connection() as db:
             db.execute("SET LOCAL statement_timeout = '8s'")
-            self.pick_row(db, False)
+            self.pick_row(db, False, 'id')
 
     @contextmanager
     def locked(self):
@@ -81,21 +126,33 @@ class PostgresStore:
             db.execute("SET LOCAL lock_timeout = '3s'")
             db.execute("SET LOCAL statement_timeout = '8s'")
             db.execute("SET LOCAL idle_in_transaction_session_timeout = '10s'")
-            row = self.pick_row(db, True)
+            # Lock first and ask only for the version. The whole snapshot crosses the network
+            # only when another instance has changed it: the free database has a traffic limit.
+            version, saved = self.pick_row(db, True, 'xmin::text')[0], None
+            known = self.cache
+            if known and known[0] == version:
+                blob = known[1]
+            else:
+                blob = unpack(self.pick_row(db, True)[0])
 
-            def save(blob):
-                db.execute('UPDATE veilfall_demo_state SET image = %s WHERE id = 1', (blob,))
+            def save(new):
+                nonlocal saved
+                row = db.execute('UPDATE veilfall_demo_state SET image = %s WHERE id = 1 RETURNING xmin::text',
+                                 (pack(new),)).fetchone()
+                saved = row[0], new
 
-            yield row[0], save
+            yield blob, save
+        # Only after the commit. A failed request leaves the previous copy in place.
+        self.cache = saved or (version, blob)
 
 
-def request(store, endpoint, token, data, clock=time.time, *, address=None):
+def request(store, endpoint, token, data, clock=time.time, *, address=None, beacon=None):
     with store.locked() as (blob, save):
         now = clock()
         if blob is not None and len(blob) > MAX_DB:
             raise server.GameError('Превышен лимит хранилища демо', 503)
         # Deserialize before migrating the season schema and stocking the shop.
-        with closing(HostedGame(':memory:', clock=lambda: now, snapshot=blob)) as game:
+        with closing(HostedGame(':memory:', clock=lambda: now, snapshot=blob, beacon=beacon)) as game:
             relay = payment_relay.configured()
             now_ms = round(now * 1000)
             if relay:
@@ -190,7 +247,8 @@ def create_app(endpoint, store=None):
                 status, body = 200, b'{"ready":true}'
             else:
                 address = server.client_address(environ.get('REMOTE_ADDR', ''), environ.get('HTTP_X_FORWARDED_FOR'))
-                status, body = request(store, endpoint, token, data, address=address)
+                beacon = None if endpoint == 'wallet_sync' else live_beacon()
+                status, body = request(store, endpoint, token, data, address=address, beacon=beacon)
         except server.GameError as exc:
             status, body = exc.status, json.dumps({'error': str(exc)}, ensure_ascii=False).encode()
         except Exception as exc:
