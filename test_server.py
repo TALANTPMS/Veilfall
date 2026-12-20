@@ -1,0 +1,338 @@
+"""Tests run in temporary databases. No wallet, RPC or production database is used."""
+import json
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+if __package__:
+    from . import server as srv
+else:
+    import server as srv
+
+
+class Clock:
+    ms = 100000
+
+    def __call__(self):
+        return self.ms / 1000
+
+    def turns(self, n):
+        self.ms += n * srv.TURN_MS
+
+
+class Draws:
+    def __init__(self, *samples):
+        self.samples = iter(samples)
+        self.n = 0
+
+    def random(self):
+        self.n += 1
+        return next(self.samples, 0.9)
+
+
+class EngineTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "test.db"
+        self.clock = Clock()
+        self.draws = Draws()
+        self.game = srv.Game(self.path, self.clock, self.draws)
+        self.token = self.game.login("Охотник")["token"]
+
+    def tearDown(self):
+        self.game.close()
+        self.tmp.cleanup()
+
+    def action(self, command, token=None, **params):
+        return self.game.action(token or self.token, dict(action=command, **params))
+
+    def state(self, token=None):
+        return self.game.state(token or self.token)
+
+    def give(self, variant, tier=0):
+        with self.game._transaction():
+            slot = srv.EQUIPMENT[variant][0]
+            return self.game.db.execute(
+                "INSERT INTO items(owner,slot,variant,rarity) VALUES(1,?,?,?)",
+                (slot, variant, tier)).lastrowid
+
+    def test_privacy_and_identity(self):
+        with self.assertRaises(srv.GameError):
+            self.game.login("охотник")
+        with self.assertRaises(srv.GameError) as ctx:
+            self.state("Охотник")
+        self.assertEqual(401, ctx.exception.status)
+        public = json.dumps(self.state())
+        self.assertNotIn(self.token, public)
+        self.assertNotIn(srv.digest(self.token), public)
+        self.assertEqual(self.state()["me"]["zats"], 0)
+        self.assertEqual(self.state()["items"], [])
+
+    def test_first_fight_and_closure(self):
+        self.clock.turns(1)
+        first = self.state()["battle"]
+        self.assertEqual("slug", first["enemies"][0]["type"])
+        self.assertEqual("e0", first["turn"])
+        self.assertIn("кулаком", first["last"]["text"])
+        self.assertEqual(first["last"]["hits"], [dict(target="e0", damage=12)])
+        self.clock.turns(4)
+        self.game.close()
+        self.game = srv.Game(self.path, self.clock, self.draws)
+        won = self.state()
+        self.assertEqual(won["battle"]["outcome"], "win")
+        self.assertEqual(won["battle"]["enemies"][0]["hp"], 0)
+        self.assertEqual(won["me"]["coins"], 6)
+        self.assertEqual(won["me"]["wins"], 1)
+        self.assertFalse(won["feed"])
+        for _ in range(10):
+            self.game.tick()
+            self.assertEqual(won, self.state())
+        self.clock.turns(1)
+        self.game.tick()
+        next_battle = self.state()["battle"]
+        self.assertEqual(next_battle["number"], 2)
+        self.assertEqual(next_battle["turn"], "p1")
+        self.assertEqual(next_battle["enemies"][0]["hp"], 32)
+
+    def test_partial_pause_restart(self):
+        self.clock.ms += 11999
+        paused = self.action("farm", active=False)
+        self.assertEqual(1, paused["battle"]["remaining"])
+        self.assertEqual(11, paused["me"]["seconds"])
+        self.clock.ms += 7 * 86400000
+        self.game.tick()
+        self.assertEqual(paused, self.state())
+        self.action("farm", active=True)
+        self.assertEqual(0, self.state()["me"]["wins"])
+        self.clock.ms += 1
+        self.assertEqual(1, self.state()["me"]["wins"])
+        self.assertEqual(12, self.state()["me"]["seconds"])
+
+    def test_catchup_batches_once(self):
+        self.clock.turns(2 * srv.BATCH + 3)
+        self.assertTrue(self.state()["battle"]["catchingUp"])
+        self.assertTrue(self.state()["battle"]["catchingUp"])
+        settled = self.state()
+        self.assertFalse(settled["battle"]["catchingUp"])
+        self.assertEqual(settled, self.state())
+        self.assertEqual(settled["me"]["wins"], self.draws.n)
+        self.assertEqual(settled["me"]["wins"] * 6, settled["me"]["coins"])
+        self.assertFalse(settled["items"])
+        self.assertFalse(settled["feed"])
+
+    def test_simultaneous_reconnect_after_offline_victory(self):
+        self.clock.turns(5)
+        gate = threading.Barrier(3)
+        def reconnect(_):
+            game = srv.Game(self.path, self.clock, Draws(0, 0))
+            try:
+                gate.wait(timeout=5)
+                return game.state(self.token)
+            finally:
+                game.close()
+        with ThreadPoolExecutor(3) as pool:
+            states = list(pool.map(reconnect, range(3)))
+        self.assertEqual(states[0], states[1])
+        self.assertEqual(states[1], states[2])
+        state = self.state()
+        self.assertEqual(state["me"]["wins"], 1)
+        self.assertEqual(len(state["items"]), 1)
+        self.assertEqual(len(state["feed"]), 1)
+        self.assertEqual(len(state["results"]), 1)
+        self.assertEqual(state["me"]["coins"], 6)
+
+    def test_different_polling_rates_produce_identical_fights(self):
+        other_clock = Clock()
+        reference = srv.Game(":memory:", other_clock, Draws())
+        self.addCleanup(reference.close)
+        other_token = reference.login("Охотник")["token"]
+        # No heartbeats in one session, irregular foreground polling in the other.
+        for n in range(80):
+            delta = 13 + (n * 503) % 7301
+            self.clock.ms += delta
+            other_clock.ms += delta
+            reference.state(other_token)
+        self.assertEqual(self.state(), reference.state(other_token))
+
+    def test_drops_boundaries_and_pets(self):
+        def sample(zone, rarity, variant):
+            self.game.rng = Draws(rarity, variant)
+            with self.game._transaction() as now:
+                p = self.game._auth(self.token)
+                self.game._drop(p, zone, now)
+        sample(1, 0.0048, 0.999)
+        self.assertFalse(self.state()["items"])
+        sample(1, 0.004, 0.999)
+        item = self.state()["items"][0]
+        self.assertEqual((item["kind"], item["rarity"]), ("decor", 1))
+        sample(1, 0.003999, 0)
+        self.assertEqual(0, self.state()["items"][0]["rarity"])
+        sample(3, 0.007, 0.995)
+        sample(3, 0.007, 0.999)
+        pets = self.state()["items"][:2]
+        self.assertEqual([p["kind"] for p in pets], ["hound", "hawk"])
+        self.assertEqual(pets[0]["rarity"], 2)
+        self.assertEqual(pets[0]["base"], srv.COSTS[2] * 5)
+        self.assertEqual(len(self.state()["feed"]), 4)
+        sample(10, 0.008738, 0)
+        self.assertEqual(self.state()["items"][0]["rarity"], 7)
+        for zone in self.state()["zones"]:
+            self.assertAlmostEqual(sum(zone["chances"]) + zone["empty"], 100)
+            self.assertAlmostEqual(zone["petChance"],
+                                   sum(zone["chances"]) * (0.005 if zone["id"] > 2 else 0))
+
+    def test_progress_without_items(self):
+        with self.assertRaises(srv.GameError):
+            self.action("zone", zone=2)
+        for zone in range(1, len(srv.ZONES) + 1):
+            current = self.action("zone", zone=zone)
+            if zone == 10:
+                self.assertEqual(current["battle"]["enemies"][0]["type"], "dragon")
+            if zone == 15:
+                self.assertEqual(current["battle"]["enemies"][0]["type"], "veilwyrm")
+            wins = current["me"]["wins"]
+            for _ in range(40):
+                self.clock.turns(40)
+                current = self.state()
+                if current["me"]["level"] > zone:
+                    break
+            self.assertGreater(current["me"]["level"], zone)
+            self.assertGreater(current["me"]["wins"], wins)
+        self.assertTrue(current["me"]["losses"])
+        self.assertFalse(current["items"])
+
+    def test_all_slots_and_appearance(self):
+        for variant, _ in enumerate(srv.EQUIPMENT):
+            last = self.action("equip", item=self.give(variant))
+        gear = last["party"]["members"][0]["gear"]
+        self.assertEqual(len(gear), 14)
+        self.assertEqual(len({g["slot"] for g in gear}), 14)
+        self.assertEqual(last["me"]["pet"], "hound")
+        self.assertEqual(last["party"]["members"][0]["pet"], "hound")
+        self.assertEqual(set(last["me"]["skills"]), {"counter", "cleave"})
+        self.assertEqual(last["me"]["power"], last["ranks"]["power"][0]["value"])
+
+    def test_shield_no_infinite_heal_counter_removed(self):
+        shield, dagger = self.give(1), self.give(2)
+        self.clock.turns(2)
+        before = self.state()["battle"]["heroes"][0]["hp"]
+        self.action("equip", item=shield)
+        self.clock.turns(2)
+        protected = self.state()["battle"]
+        self.assertIn("Щит", protected["last"]["text"])
+        self.assertEqual(protected["heroes"][0]["hp"], before)
+        self.action("unequip", item=shield)
+        self.action("equip", item=shield)
+        self.assertEqual(0, self.state()["battle"]["heroes"][0]["shield"])
+        self.action("equip", item=dagger)
+        self.clock.turns(4)
+        result = self.state()["battle"]
+        self.assertIn("Контрудар", result["last"]["text"])
+        self.assertEqual(len(result["last"]["hits"]), 2)
+        self.action("unequip", item=dagger)
+        self.assertFalse(self.state()["me"]["skills"])
+
+    def test_weapon_and_enchantment(self):
+        self.clock.turns(90)
+        weapon, enchant = self.give(0), self.give(12)
+        self.action("zone", zone=3)
+        self.action("equip", item=weapon)
+        self.clock.turns(1)
+        swings = self.state()["battle"]["last"]
+        self.assertEqual(len(swings["hits"]), 2)
+        self.action("unequip", item=weapon)
+        before = self.state()["me"]["attack"]
+        after = self.action("equip", item=enchant)["me"]
+        self.assertEqual(after["attack"], before + 3)
+        self.assertFalse(after["skills"])
+        self.clock.turns(3)
+        self.assertEqual(len(self.state()["battle"]["last"]["hits"]), 1)
+
+    def test_upgrade_and_sale_rules(self):
+        weapon = self.give(0)
+        with self.assertRaises(srv.GameError):
+            self.action("upgrade", item=weapon)
+        self.clock.turns(11)
+        self.action("equip", item=weapon)
+        upgraded = self.action("upgrade", item=weapon, cost=0)
+        self.assertEqual(upgraded["me"]["coins"], 2)
+        self.assertEqual(upgraded["me"]["attack"], 22)
+        self.assertEqual(upgraded["items"][0]["upgrade"], 1)
+        self.assertEqual(upgraded["items"][0]["cost"], 40)
+        with self.assertRaises(srv.GameError):
+            self.action("sell", item=weapon, price=1000)
+        self.action("unequip", item=weapon)
+        for price in (0, True, 999, 1000.5, "1000", -1000, 10**20):
+            with self.assertRaises(srv.GameError):
+                self.action("sell", item=weapon, price=price, base=0)
+        self.action("sell", item=weapon, price=1200)
+        for command in ("equip", "upgrade", "sell"):
+            with self.assertRaises(srv.GameError):
+                self.action(command, item=weapon, price=2000)
+        with self.assertRaises(srv.GameError):
+            self.action("buy", lot=1)
+        self.action("cancel", lot=1)
+        self.assertFalse(self.state()["market"])
+
+    def test_concurrent_buyers_independent_sqlite_connections(self):
+        item = self.give(0)
+        self.action("sell", item=item, price=1100)
+        buyers = [self.game.login(name)["token"] for name in ("Первый", "Второй")]
+        with self.assertRaises(srv.GameError):
+            self.action("buy", buyers[0], lot=1)
+        # Test-only ledger setup in this disposable SQLite file.
+        with self.game._transaction():
+            self.game.db.execute("UPDATE players SET zats=1500 WHERE id IN (2,3)")
+        for price in (True, 999, 1000, 1101, 1100.0):
+            with self.assertRaises(srv.GameError):
+                self.action("buy", buyers[0], lot=1, price=price)
+        self.assertNotIn("Охотник", json.dumps(self.state(buyers[0])["market"], ensure_ascii=False))
+        gate = threading.Barrier(2)
+        def buy(token):
+            game = srv.Game(self.path, self.clock, self.draws)
+            try:
+                gate.wait(timeout=5)
+                game.action(token, dict(action="buy", lot=1, price=1100))
+                return True
+            except srv.GameError:
+                return False
+            finally:
+                game.close()
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sum(pool.map(buy, buyers)), 1)
+        states = [self.state(t) for t in buyers]
+        self.assertFalse(self.state()["market"])
+        self.assertFalse(self.state()["items"])
+        self.assertEqual(self.state()["me"]["zats"], 1100)
+        self.assertEqual(sorted(b["me"]["zats"] for b in states), [400, 1500])
+        self.assertEqual(sum(b["me"]["spent"] for b in states), 1100)
+        self.assertEqual(sum(len(b["items"]) for b in states), 1)
+        self.assertEqual(self.state()["ranks"]["spent"][0]["value"], 1100)
+
+    def test_party_shared_turns_personal_loot_and_leader_transfer(self):
+        others = [self.game.login(name)["token"] for name in ("Игрок2", "Игрок3", "Игрок4")]
+        code = self.action("create")["party"]["code"]
+        for token in others[:2]:
+            self.action("join", token, code=code.lower())
+        with self.assertRaises(srv.GameError):
+            self.action("join", others[2], code=code)
+        with self.assertRaises(srv.GameError):
+            self.action("farm", others[0], active=False)
+        self.game.rng = Draws(0.9, 0, 0.5, 0.9)
+        self.clock.turns(7)
+        states = [self.state(t) for t in [self.token, *others[:2]]]
+        self.assertEqual([s["me"]["wins"] for s in states], [1,1,1])
+        self.assertEqual([len(s["items"]) for s in states], [0,1,0])
+        self.assertEqual(states[0]["battle"], states[1]["battle"])
+        self.assertEqual(states[0]["feed"][0]["name"], "Игрок2")
+        self.assertFalse(self.action("leave")["battle"]["active"])
+        self.assertEqual(self.state(others[0])["party"]["leader"], 2)
+        self.action("farm", others[0], active=False)
+        self.clock.turns(10)
+        self.assertEqual(self.state(others[1])["me"]["wins"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,761 @@
+"""Standalone multiplayer game server. Run with Python 3.10 or newer."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import mimetypes
+import random
+import re
+import secrets
+import sqlite3
+import threading
+import time
+import unicodedata
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+if __package__:
+    from . import wallet
+else:
+    import wallet
+
+PUBLIC = Path(__file__).resolve().parent / "public"
+TURN_MS = 2400
+BATCH = 600
+RARITIES = ("Обычный", "Необычный", "Редкий", "Эпический",
+            "Мифический", "Легендарный", "Ультра", "Нереальный")
+# One roll per player per victory. Integer weights per million, shared by UI and combat.
+ZONES = [
+    ('Лесная опушка', ('slug',), (3000, 800, 0, 0, 0, 0, 0, 0)),
+    ('Глухая чаща', ('hare', 'slug'), (5100, 1100, 0, 0, 0, 0, 0, 0)),
+    ('Волчий склон', ('wolf', 'hare'), (5600, 1400, 300, 0, 0, 0, 0, 0)),
+    ('Кабаний кряж', ('boar', 'wolf'), (5900, 1600, 550, 0, 0, 0, 0, 0)),
+    ('Горный тракт', ('bandit', 'boar'), (4900, 2050, 720, 180, 0, 0, 0, 0)),
+    ('Медвежий утёс', ('bear', 'bandit'), (4400, 2200, 840, 300, 80, 0, 0, 0)),
+    ('Замковые ворота', ('knight', 'bandit', 'bear'), (4000, 2400, 980, 380, 125, 35, 0, 0)),
+    ('Чёрная цитадель', ('knight', 'knight', 'bandit'), (3600, 2650, 1100, 490, 180, 65, 13, 0)),
+    ('Лавовый разлом', ('knight', 'bear', 'knight'), (3300, 2850, 1250, 590, 240, 90, 24, 0)),
+    ('Пасть вулкана', ('dragon',), (3000, 3000, 1480, 750, 320, 140, 45, 7)),
+    ('Ледяной перевал', ('frostwolf', 'frostwolf'), (2900, 3090, 1580, 820, 400, 175, 52, 8)),
+    ('Погребённый акведук', ('relicguard', 'relicguard'), (2760, 3090, 1670, 950, 470, 210, 61, 9)),
+    ('Топь блуждающих огней', ('bogbeast', 'frostwolf'), (2610, 3090, 1780, 1060, 545, 265, 73, 10)),
+    ('Лунная обсерватория', ('starwarden', 'relicguard'), (2460, 3070, 1860, 1190, 635, 325, 98, 12)),
+    ('Сердце Завесы', ('veilwyrm',), (2200, 3030, 1940, 1350, 750, 380, 135, 15)),
+]
+ARENAS = ("wood", "wood", "day", "day", "day", "night", "night", "night", "fire", "fire",
+          "frost", "aqueduct", "mire", "observatory", "veil")
+BOSS_ZONES = {10: 3, 15: 3}
+ZONE_INFO = [
+    dict(id=i, name=name, level=i, arena=ARENAS[i-1], enemies=types, chances=[n / 10000 for n in weights],
+         empty=(1000000 - sum(weights)) / 10000,
+         petChance=(sum(weights) / 2_000_000 if i >= 3 else 0))
+    for i, (name, types, weights) in enumerate(ZONES, 1)
+]
+MONSTERS = {"slug": "Лесной слизень", "hare": "Заяц", "wolf": "Волк", "boar": "Кабан",
+            "bandit": "Разбойник", "bear": "Медведь", "knight": "Рыцарь", "dragon": "Дракон",
+            "frostwolf": "Инейный волк", "relicguard": "Страж акведука",
+            "bogbeast": "Болотный зверь", "starwarden": "Звёздный страж",
+            "veilwyrm": "Змей Завесы"}
+# Slot, variant, ability, attack, armour, health, name. The first 14 variants are ordinary loot.
+EQUIPMENT = (
+    ("weapon", "weapon", "cleave", 5, 0, 0, "Клинок бури"),
+    ("offhand", "shield", "shield", 0, 2, 12, "Башенный щит"),
+    ("offhand", "dagger", "counter", 2, 1, 5, "Парный кинжал"),
+    ("head", "head", None, 0, 1, 6, "Шлем разведчика"),
+    ("shoulderL", "shoulderL", None, 0, 1, 3, "Левый наплечник"),
+    ("shoulderR", "shoulderR", None, 0, 1, 3, "Правый наплечник"),
+    ("chest", "chest", None, 0, 2, 8, "Кираса дозора"),
+    ("belt", "belt", None, 1, 0, 4, "Пояс странника"),
+    ("legs", "legs", None, 0, 1, 6, "Поножи стража"),
+    ("knees", "knees", None, 0, 1, 2, "Наколенники"),
+    ("bootL", "bootL", None, 1, 0, 3, "Левый сапог"),
+    ("bootR", "bootR", None, 1, 0, 3, "Правый сапог"),
+    ("enchant", "enchant", None, 3, 0, 0, "Руна остроты"),
+    ("decor", "decor", None, 1, 0, 5, "Подвеска путника"),
+    ("pet", "hawk", None, 7, 0, 10, "Ястреб"),
+    ("pet", "hound", None, 3, 2, 20, "Гончая"),
+)
+COSTS = (1000, 2500, 6000, 15000, 35000, 85000, 200000, 500000)
+MAX_PRICE = 1_000_000_000
+MAX_UPGRADE = 10
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS rooms (
+ id INTEGER PRIMARY KEY, code TEXT UNIQUE, leader INTEGER, zone INTEGER NOT NULL DEFAULT 1,
+ active INTEGER NOT NULL DEFAULT 1, updated INTEGER NOT NULL, partial INTEGER NOT NULL DEFAULT 0,
+ battle TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS players (
+ id INTEGER PRIMARY KEY, name TEXT NOT NULL, normalized TEXT NOT NULL UNIQUE,
+ digest TEXT UNIQUE NOT NULL, room INTEGER NOT NULL REFERENCES rooms,
+ level INTEGER NOT NULL DEFAULT 1, xp INTEGER NOT NULL DEFAULT 0,
+ coins INTEGER NOT NULL DEFAULT 0 CHECK(coins>=0), wins INTEGER NOT NULL DEFAULT 0,
+ losses INTEGER NOT NULL DEFAULT 0, elapsed INTEGER NOT NULL DEFAULT 0,
+ zats INTEGER NOT NULL DEFAULT 0 CHECK(zats>=0), spent INTEGER NOT NULL DEFAULT 0, power INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS members ON players(room);
+CREATE TABLE IF NOT EXISTS items (
+ id INTEGER PRIMARY KEY, owner INTEGER NOT NULL REFERENCES players, slot TEXT NOT NULL, variant INTEGER NOT NULL, upgrade INTEGER NOT NULL DEFAULT 0,
+ rarity INTEGER NOT NULL, equipped INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_per_slot ON items(owner,slot) WHERE equipped=1;
+CREATE INDEX IF NOT EXISTS inventory ON items(owner);
+CREATE TABLE IF NOT EXISTS lots (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, item INTEGER UNIQUE NOT NULL REFERENCES items,
+ seller INTEGER NOT NULL REFERENCES players, price INTEGER NOT NULL CHECK(price>0)
+);
+CREATE TABLE IF NOT EXISTS events (
+ id INTEGER PRIMARY KEY, player INTEGER NOT NULL REFERENCES players, at INTEGER NOT NULL,
+ kind TEXT NOT NULL, text TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS history ON events(player,id DESC);
+CREATE TABLE IF NOT EXISTS feed (
+ id INTEGER PRIMARY KEY, name TEXT NOT NULL, item TEXT NOT NULL, rarity INTEGER NOT NULL, at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS drops_by_time ON feed(at DESC,id DESC);
+"""
+
+
+class GameError(Exception):
+    def __init__(self, message, status=400):
+        self.status = status
+        super().__init__(message)
+
+
+def require(condition, message, status=400):
+    if not condition:
+        raise GameError(message, status)
+
+
+def digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def catalog(item):
+    slot, kind, skill, attack, armor, hp, name = EQUIPMENT[item["variant"]]
+    tier, plus = item["rarity"], item["upgrade"]
+    factor = (1, 2, 3, 5, 8, 12, 18, 26)[tier] + plus
+    base = COSTS[tier] * (5 if slot == "pet" else 1)
+    cost = 0 if plus >= MAX_UPGRADE else 10 * (plus + 1) ** 2 * (tier + 1)
+    return dict(id=item["id"], slot=slot, kind=kind, name=name, rarity=tier, skill=skill,
+                attack=attack * factor, armor=armor * factor, hp=hp * factor, base=base,
+                upgrade=plus, cost=cost, equipped=bool(item["equipped"]), listed=bool(item.get("listed")))
+
+
+def stats(p, equipment):
+    n = p["level"] - 1
+    attack, armor, hp = 12 + 5 * n, 2 + n, 54 + 18 * n
+    s = dict(baseAttack=attack, baseArmor=armor, baseHp=hp, skills=[], pet=None)
+    for item in equipment:
+        attack += item["attack"]
+        armor += item["armor"]
+        hp += item["hp"]
+        if item["skill"]:
+            s["skills"].append(item["skill"])
+        if item["slot"] == "pet":
+            s["pet"] = item["kind"]
+    s.update(attack=attack, armor=armor, maxHp=hp,
+             power=attack * 5 + armor * 4 + hp + 20 * len(s["skills"]))
+    return s
+
+
+def next_xp(level):
+    return 3 * level * level
+
+
+def new_battle(players, zone, number=1):
+    heroes = []
+    for p in players:
+        hp = p["maxHp"]
+        shield = hp // 3 if "shield" in p["skills"] else 0
+        heroes.append(dict(id=f"p{p['id']}", name=p["name"], hp=hp, maxHp=hp,
+                           shield=shield, wardUsed=bool(shield)))
+    types = ZONES[zone-1][1]
+    count = 1 if (zone == 1 or zone in BOSS_ZONES) else min(3, len(types) + len(players) - 1)
+    if zone == 2 and len(players) == 1 and number % 2:
+        count = 1
+    enemies = []
+    for i in range(count):
+        kind = types[(number - 1 + i) % len(types)]
+        hp = (32 + 8 * (zone - 1)) * (100, 76, 62)[count-1] // 100
+        hp = hp * (100 + 50 * (len(players) - 1)) // 100
+        hp *= BOSS_ZONES.get(zone, 1)
+        # Every fourth encounter is stronger. The following fight returns to normal.
+        hp = hp * (180 if number % 4 == 0 else 100) // 100
+        enemies.append(dict(id=f"e{i}", name=MONSTERS[kind], type=kind,
+                            hp=hp, maxHp=hp, shield=0, attack=10 + 5 * (zone - 1) // 2))
+    return dict(heroes=heroes, enemies=enemies, turn=heroes[0]["id"], round=1,
+                number=number, last=None, outcome=None)
+
+
+def combat_step(battle, players, at):
+    """Resolve one living actor. Return 'win', 'loss' or 'hit'."""
+    heroes, enemies = battle["heroes"], battle["enemies"]
+    actors = heroes + enemies
+    index = next(i for i, a in enumerate(actors) if a["id"] == battle["turn"])
+    a = actors[index]
+    impacts = []
+    if index < len(heroes):
+        p = players[index]
+        targets = [e for e in enemies if e["hp"] > 0]
+        if "cleave" not in p["skills"]:
+            targets = targets[:1]
+        hits = []
+        for i, target in enumerate(targets):
+            damage = min(target["hp"], p["attack"] if not i else max(1, p["attack"] * 7 // 10))
+            target["hp"] -= damage
+            impacts.append(dict(target=target["id"], damage=damage))
+            hits.append(f"{target['name']} −{damage}" + (" (повержен)" if not target["hp"] else ""))
+        verb = "Удар мечом" if "cleave" in p["skills"] else "Удар кулаком"
+        if len(hits) > 1:
+            verb = "Круговой удар"
+        text = f"{a['name']} · {verb} → " + ", ".join(hits)
+    else:
+        living = [i for i, h in enumerate(heroes) if h["hp"]]
+        target_i = living[(battle["round"] + index - len(heroes) - 1) % len(living)]
+        h, p = heroes[target_i], players[target_i]
+        targets = [h]
+        damage = max(1, a["attack"] - p["armor"])
+        blocked = min(h["shield"], damage)
+        h["shield"] -= blocked
+        damage = min(h["hp"], damage - blocked)
+        h["hp"] -= damage
+        impacts.append(dict(target=h["id"], damage=damage))
+        text = f"{a['name']} → {h['name']} −{damage}"
+        if blocked:
+            text += f" · Щит поглотил {blocked}"
+        if not h["hp"]:
+            text += " · Герой пал"
+        elif "counter" in p["skills"]:
+            retaliation = min(a["hp"], max(1, p["attack"] * 3 // 5))
+            a["hp"] -= retaliation
+            impacts.append(dict(target=a["id"], damage=retaliation))
+            text += f" · Контрудар −{retaliation}"
+            if not a["hp"]:
+                text += " (враг повержен)"
+    kind = "hit"
+    if not any(e["hp"] for e in enemies):
+        kind = "win"
+    elif not any(h["hp"] for h in heroes):
+        kind = "loss"
+    else:
+        while True:
+            index = (index + 1) % len(actors)
+            if index == 0:
+                battle["round"] += 1
+            if actors[index]["hp"]:
+                battle["turn"] = actors[index]["id"]
+                break
+    if kind != "hit":
+        battle.update(outcome=kind, turn=None)
+    battle["last"] = dict(hits=impacts, actor=a["id"], targets=[t["id"] for t in targets],
+                          text=text, at=at, kind=kind)
+    return kind
+
+
+class Game:
+    """SQLite is authoritative. A transaction covers the clock, combat and all awards."""
+    def __init__(self, db_path, clock=time.time, rng=None):
+        self.clock = clock
+        self.rng = rng if rng is not None else random.SystemRandom()
+        self.lock = threading.RLock()
+        self.db = sqlite3.connect(db_path, isolation_level=None, timeout=15, check_same_thread=False)
+        self.db.row_factory = lambda cur, row: dict(zip([col[0] for col in cur.description], row))
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.executescript(SCHEMA)
+
+    def close(self):
+        with self.lock:
+            self.db.close()
+
+    @contextmanager
+    def _transaction(self):
+        with self.lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                yield int(round(self.clock() * 1000))
+                self.db.commit()
+            except BaseException:
+                self.db.rollback()
+                raise
+
+    def _one(self, sql, *args):
+        return self.db.execute(sql, args).fetchone()
+
+    def _all(self, sql, *args):
+        return self.db.execute(sql, args).fetchall()
+
+    def _auth(self, token):
+        require(isinstance(token, str) and token, "Войдите в игру", 401)
+        p = self._one("SELECT * FROM players WHERE digest=?", digest(token))
+        require(p, "Сохранение не найдено на этом сервере", 401)
+        return p
+
+    def _players(self, room):
+        rows = self._all("SELECT * FROM players WHERE room=? ORDER BY id", room)
+        for p in rows:
+            items = self._all("SELECT * FROM items WHERE owner=? AND equipped=1 ORDER BY slot", p["id"])
+            p["gear"] = [catalog(it) for it in items]
+            p.update(stats(p, p["gear"]))
+        return rows
+
+    def _room(self, room):
+        r = self._one("SELECT * FROM rooms WHERE id=?", room)
+        r["battle"] = json.loads(r["battle"])
+        return r
+
+    def _save(self, r):
+        self.db.execute("""UPDATE rooms SET code=:code, leader=:leader, zone=:zone,
+            active=:active, updated=:updated, partial=:partial, battle=:battle WHERE id=:id""",
+            {**r, "battle": json.dumps(r["battle"], ensure_ascii=False, separators=(",", ":"))})
+
+    def _event(self, pid, at, kind, text):
+        self.db.execute("INSERT INTO events(player,at,kind,text) VALUES(?,?,?,?)", (pid, at, kind, text))
+
+    def _new_room(self, now, leader=None, zone=1, active=True):
+        return self.db.execute("INSERT INTO rooms(updated,leader,zone,active) VALUES(?,?,?,?)",
+                               (now, leader, zone, active)).lastrowid
+
+    def _restart(self, r, now, text):
+        players = self._players(r["id"])
+        r.update(battle=new_battle(players, r["zone"]), updated=max(now, r["updated"]), partial=0)
+        for p in players:
+            self._event(p["id"], now, "info", text)
+            self.db.execute("UPDATE players SET power=:power WHERE id=:id", p)
+        self._save(r)
+
+    def login(self, name):
+        require(isinstance(name, str), "Введите ник")
+        name = unicodedata.normalize("NFC", name.strip())
+        require(re.fullmatch(r"[\w -]{2,18}", name) and any(c.isalnum() for c in name),
+                "Ник от 2 до 18 знаков. Буквы, цифры, пробел, дефис или подчёркивание")
+        token = secrets.token_urlsafe(32)
+        with self._transaction() as now:
+            key = name.casefold()
+            require(not self._one("SELECT id FROM players WHERE normalized=?", key), "Ник уже занят", 409)
+            room = self._new_room(now)
+            pid = self.db.execute("INSERT INTO players(name,normalized,digest,room) VALUES(?,?,?,?)",
+                                  (name, key, digest(token), room)).lastrowid
+            r = self._room(room)
+            r["leader"] = pid
+            self._restart(r, now, "Лесная опушка · Охота началась")
+            return dict(token=token, state=self._snapshot(pid, r, now))
+
+    def _drop(self, p, zone, at):
+        roll = int(self.rng.random() * 1_000_000)
+        for tier, weight in enumerate(ZONES[zone-1][2]):
+            if roll < weight:
+                variant_roll = self.rng.random()
+                if zone >= 3 and variant_roll >= 0.995:
+                    variant = 14 if variant_roll < 0.9975 else 15
+                else:
+                    variant = int(variant_roll * 14 / (0.995 if zone >= 3 else 1))
+                slot, _, _, _, _, _, name = EQUIPMENT[variant]
+                self.db.execute("INSERT INTO items(owner,slot,variant,rarity) VALUES(?,?,?,?)",
+                                (p["id"], slot, variant, tier))
+                self.db.execute("INSERT INTO feed(name,item,rarity,at) VALUES(?,?,?,?)",
+                                (p["name"], name, tier, at))
+                self._event(p["id"], at, "drop", f"Добыча · {name} · {RARITIES[tier]}")
+                return
+            roll -= weight
+
+    def _finish(self, p, zone, at, kind):
+        name = ZONES[zone-1][0]
+        if kind == "loss":
+            p["losses"] += 1
+            self._event(p["id"], at, kind, f"Поражение · {name}")
+            return
+        p["wins"] += 1
+        coins = 4 + zone * 2
+        p["coins"] += coins
+        p["xp"] += zone
+        text = f"Победа · {name} · +{coins} монет · +{zone} опыта"
+        if p["xp"] >= next_xp(p["level"]):
+            p["xp"] -= next_xp(p["level"])
+            p["level"] += 1
+            p.update(stats(p, p["gear"]))
+            text += f" · Уровень {p['level']}"
+        self._event(p["id"], at, kind, text)
+        self._drop(p, zone, at)
+
+    def _advance(self, r, now):
+        if not r["active"] or now <= r["updated"]:
+            return
+        elapsed = now - r["updated"]
+        due = r["partial"] + elapsed
+        turns = min(BATCH, due // TURN_MS)
+        if not turns:
+            return
+        players = self._players(r["id"])
+        at = r["updated"] - r["partial"]
+        r["partial"] = 0
+        b = r["battle"]
+        for _ in range(turns):
+            at += TURN_MS
+            if b["outcome"]:
+                # Show the new opponents before the first hit, including one-hit encounters.
+                b = new_battle(players, r["zone"], b["number"] + 1)
+                continue
+            kind = combat_step(b, players, at)
+            for p in players:
+                self._event(p["id"], at, "hit", b["last"]["text"])
+                if kind != "hit":
+                    self._finish(p, r["zone"], at, kind)
+        for p in players:
+            p["elapsed"] += at - r["updated"]
+            self.db.execute("""UPDATE players SET elapsed=:elapsed, level=:level, xp=:xp, coins=:coins,
+                wins=:wins, losses=:losses, power=:power WHERE id=:id""", p)
+            if turns > 20 or (p["elapsed"] // TURN_MS) % 40 < turns:
+                self.db.execute("""DELETE FROM events WHERE player=? AND id < (
+                    SELECT id FROM events WHERE player=? ORDER BY id DESC LIMIT 1 OFFSET 599)""",
+                    (p["id"], p["id"]))
+        r.update(updated=at, battle=b)
+        self._save(r)
+
+    def tick(self):
+        """Run one bounded batch for each due room, yielding the lock between rooms."""
+        with self.lock:
+            rooms = self._all("SELECT id FROM rooms WHERE active=1 AND updated-partial+?<=?",
+                              TURN_MS, round(self.clock() * 1000))
+        for row in rooms:
+            with self._transaction() as now:
+                if self._one("SELECT id FROM rooms WHERE id=?", row["id"]):
+                    self._advance(self._room(row["id"]), now)
+
+    def state(self, token):
+        with self._transaction() as now:
+            p = self._auth(token)
+            r = self._room(p["room"])
+            self._advance(r, now)
+            return self._snapshot(p["id"], r, now)
+
+    @staticmethod
+    def _number(value, limit=2**53 - 1):
+        require(type(value) is int and 0 < value <= limit, "Ожидается положительное целое число")
+        return value
+
+    def _owned(self, pid, number):
+        item = self._one("""SELECT i.*, l.id AS listed FROM items i LEFT JOIN lots l ON l.item=i.id
+                            WHERE i.id=? AND i.owner=?""", self._number(number), pid)
+        require(item, "Предмет не найден", 409)
+        require(not item["listed"], "Этот предмет уже выставлен на рынке", 409)
+        return catalog(item)
+
+    def _buy(self, pid, lot_id, price, now):
+        """Called inside a transaction by the client command or confirmed wallet receipt."""
+        offer = self._one("""SELECT i.*, l.seller, l.price FROM lots l JOIN items i ON i.id=l.item
+                             WHERE l.id=?""", self._number(lot_id, 2**63 - 1))
+        require(offer, "Лот уже недоступен", 409)
+        item = catalog(offer)
+        seller, amount = offer["seller"], offer["price"]
+        require(pid != seller, "Собственный лот купить нельзя")
+        require(seller == offer["owner"] and not item["equipped"], "Лот недоступен", 409)
+        require(item["base"] <= amount <= MAX_PRICE, "Цена лота недействительна", 409)
+        require(self._number(price, MAX_PRICE) == amount, "Цена отличается от цены лота", 409)
+        debit = self.db.execute("""UPDATE players SET zats=zats-?,spent=spent+?
+                                   WHERE id=? AND zats>=?""", (amount, amount, pid, amount))
+        require(debit.rowcount == 1, "Недостаточно средств Zcash Testnet", 409)
+        self.db.execute("UPDATE players SET zats=zats+? WHERE id=?", (amount, seller))
+        self.db.execute("UPDATE items SET owner=? WHERE id=?", (pid, item["id"]))
+        self.db.execute("DELETE FROM lots WHERE id=?", (lot_id,))
+        self._event(pid, now, "market", f"Покупка · {item['name']} · −{amount} затоши")
+        self._event(seller, now, "market", f"Продажа · {item['name']} · +{amount} затоши")
+
+    def _market(self, pid, data, now):
+        action = data["action"]
+        if action == "sell":
+            item = self._owned(pid, data.get("item"))
+            require(not item["equipped"], "Сначала снимите предмет")
+            price = self._number(data.get("price"), MAX_PRICE)
+            require(price >= item["base"], f"Минимальная цена {item['base']} затоши")
+            self.db.execute("INSERT INTO lots(item,seller,price) VALUES(?,?,?)", (item["id"], pid, price))
+            self._event(pid, now, "market", f"Выставлено · {item['name']} · {price} затоши")
+        else:
+            lot = self._number(data.get("lot"))
+            if action == "cancel":
+                deleted = self.db.execute("DELETE FROM lots WHERE id=? AND seller=?", (lot, pid))
+                require(deleted.rowcount == 1, "Ваш лот не найден", 409)
+                self._event(pid, now, "market", "Лот снят с продажи")
+            else:
+                row = self._one("SELECT price FROM lots WHERE id=?", lot)
+                require(row, "Лот уже недоступен", 409)
+                self._buy(pid, lot, data.get("price", row["price"]), now)
+
+    def _equipment(self, pid, r, data, now):
+        action = data["action"]
+        item = self._owned(pid, data.get("item"))
+        if action == "upgrade":
+            price = item["cost"]
+            require(price, "Улучшено до максимума")
+            paid = self.db.execute("UPDATE players SET coins=coins-? WHERE id=? AND coins>=?",
+                                   (price, pid, price))
+            require(paid.rowcount == 1, "Недостаточно монет", 409)
+            self.db.execute("UPDATE items SET upgrade=upgrade+1 WHERE id=?", (item["id"],))
+            text = f"Улучшение · {item['name']} +{item['upgrade'] + 1} · −{price} монет"
+        elif action == "equip":
+            require(not item["equipped"], "Предмет уже надет")
+            self.db.execute("UPDATE items SET equipped=0 WHERE owner=? AND slot=?", (pid, item["slot"]))
+            self.db.execute("UPDATE items SET equipped=1 WHERE id=?", (item["id"],))
+            text = "Надето · " + item["name"]
+        else:
+            require(item["equipped"], "Предмет уже снят")
+            self.db.execute("UPDATE items SET equipped=0 WHERE id=?", (item["id"],))
+            text = "Снято · " + item["name"]
+        self._event(pid, now, "info", text)
+        p = next(p for p in self._players(r["id"]) if p["id"] == pid)
+        self.db.execute("UPDATE players SET power=:power WHERE id=:id", p)
+        battle = r["battle"]
+        h = next(h for h in battle["heroes"] if h["id"] == f"p{pid}")
+        h.update(maxHp=p["maxHp"], hp=min(h["hp"], p["maxHp"]))
+        if "shield" not in p["skills"]:
+            h["shield"] = 0
+        elif h["hp"] > 0 and not h["wardUsed"] and not battle["outcome"]:
+            h.update(wardUsed=True, shield=h["maxHp"] // 3)
+        self._save(r)
+
+    def _stamp(self, r, now):
+        # Settle a partial turn before changing participants, zone or pause state.
+        if r["active"] and now > r["updated"]:
+            delta = now - r["updated"]
+            self.db.execute("UPDATE players SET elapsed=elapsed+? WHERE room=?", (delta, r["id"]))
+            r["partial"] += delta
+        r["updated"] = max(now, r["updated"])
+        self._save(r)
+
+    def _party(self, p, r, destination, data, now):
+        pid = p["id"]
+        if data["action"] == "create":
+            require(not r["code"], "Вы уже в группе")
+            while True:
+                code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
+                if not self._one("SELECT id FROM rooms WHERE code=?", code):
+                    break
+            r["code"] = code
+            self._save(r)
+            self._event(pid, now, "info", "Комната создана")
+            return r
+        if data["action"] == "join":
+            require(not r["code"], "Сначала выйдите из своей группы")
+            require(len(self._players(destination["id"])) < 3, "В группе уже три героя", 409)
+            require(p["level"] >= destination["zone"], "Сначала откройте зону этой группы")
+            self._stamp(self._room(r["id"]), now)
+            self._stamp(destination, now)
+            self.db.execute("UPDATE players SET room=? WHERE id=?", (destination["id"], pid))
+            self.db.execute("DELETE FROM rooms WHERE id=?", (r["id"],))
+            self._restart(destination, now, f"{p['name']} в группе · Новый бой")
+            return destination
+        require(r["code"], "Вы уже играете соло")
+        self._stamp(r, now)
+        solo_id = self._new_room(now, pid, r["zone"], False)
+        self.db.execute("UPDATE players SET room=? WHERE id=?", (solo_id, pid))
+        others = self._players(r["id"])
+        if others:
+            if r["leader"] == pid:
+                r["leader"] = others[0]["id"]
+            self._restart(r, now, f"{p['name']} покидает группу · Новый бой")
+        else:
+            self.db.execute("DELETE FROM rooms WHERE id=?", (r["id"],))
+        solo = self._room(solo_id)
+        self._restart(solo, now, "Соло · Охота на паузе")
+        return solo
+
+    def action(self, token, data):
+        require(isinstance(data, dict), "Неверный запрос")
+        action = data.get("action")
+        # Finish pending history in bounded commits before commands can change gear or membership.
+        while True:
+            with self._transaction() as now:
+                p = self._auth(token)
+                pid = p["id"]
+                r = self._room(p["room"])
+                destination = None
+                rooms = [r]
+                if action == "join":
+                    code = data.get("code")
+                    require(isinstance(code, str), "Введите код комнаты")
+                    target = self._one("SELECT id FROM rooms WHERE code=?", code.strip().upper())
+                    require(target and target["id"] != r["id"], "Комната не найдена или вы уже в ней", 409)
+                    destination = self._room(target["id"])
+                    rooms.append(destination)
+                for room in rooms:
+                    self._advance(room, now)
+                if any(self._behind(room, now) for room in rooms):
+                    continue
+                if action in ("farm", "zone"):
+                    require(r["leader"] == pid, "Управлять охотой может только лидер", 409)
+                    self._stamp(r, now)
+                    if action == "farm":
+                        active = data.get("active")
+                        require(type(active) is bool, "Неверное состояние охоты")
+                        if active != bool(r["active"]):
+                            r["active"] = int(active)
+                            self._save(r)
+                            for member in self._players(r["id"]):
+                                self._event(member["id"], now, "info",
+                                            "Охота продолжается" if active else "Охота на паузе")
+                    else:
+                        zone = self._number(data.get("zone"), len(ZONES))
+                        require(all(m["level"] >= zone for m in self._players(r["id"])),
+                                "Все участники должны открыть эту зону")
+                        if zone != r["zone"]:
+                            r["zone"] = zone
+                            self._restart(r, now, "Новая зона · " + ZONES[zone-1][0])
+                elif action in ("join", "create", "leave"):
+                    r = self._party(self._auth(token), r, destination, data, now)
+                elif action in ("equip", "unequip", "upgrade"):
+                    self._equipment(pid, r, data, now)
+                elif action in ("sell", "buy", "cancel"):
+                    self._market(pid, data, now)
+                else:
+                    raise GameError("Неизвестное действие")
+                return self._snapshot(pid, r, now)
+
+    @staticmethod
+    def _behind(r, now):
+        return bool(r["active"] and now - r["updated"] + r["partial"] >= TURN_MS)
+
+    def _snapshot(self, pid, r, now):
+        players = self._players(r["id"])
+        p = next(m for m in players if m["id"] == pid)
+        me = {k: p[k] for k in ("id", "name", "level", "xp", "coins", "zats", "wins", "losses",
+                                "spent", "attack", "armor", "maxHp", "power", "skills", "pet",
+                                "baseAttack", "baseArmor", "baseHp")}
+        fraction = max(0, now - r["updated"]) if r["active"] else 0
+        me.update(nextXp=next_xp(p["level"]), maxZone=min(len(ZONES), p["level"]),
+                  seconds=(p["elapsed"] + fraction) // 1000)
+        items = [catalog(it) for it in self._all("""SELECT i.*,l.id AS listed FROM items i
+            LEFT JOIN lots l ON l.item=i.id WHERE i.owner=? ORDER BY i.id DESC""", pid)]
+        offers = self._all("""SELECT i.*, l.id AS listed,l.price,l.seller FROM lots l
+                              JOIN items i ON i.id=l.item ORDER BY l.id DESC""")
+        market = [dict(id=it["listed"], price=it["price"], mine=it["seller"] == pid,
+                       item=catalog(it)) for it in offers]
+        party = dict(code=r["code"], leader=r["leader"],
+                     members=[{key: m[key] for key in ("id", "name", "level", "power", "pet")}
+                              for m in players])
+        for m, member in zip(players, party["members"]):
+            member["gear"] = [{k: gear[k] for k in ("slot", "kind", "rarity", "upgrade")}
+                              for gear in m["gear"]]
+        battle = dict(**r["battle"], zone=r["zone"], active=bool(r["active"]),
+                      catchingUp=self._behind(r, now), duration=TURN_MS,
+                      remaining=max(0, TURN_MS - r["partial"] - fraction))
+        log = self._all("SELECT id,at,text,kind FROM events WHERE player=? ORDER BY id DESC LIMIT 100", pid)
+        results = self._all("""SELECT id,at,text,kind FROM events WHERE player=?
+                              AND kind IN ('win','loss') ORDER BY id DESC LIMIT 50""", pid)
+        feed = self._all("SELECT * FROM feed ORDER BY at DESC,id DESC LIMIT 30")
+        ranks = {}
+        for key, expr in (("seconds", "(elapsed+active*MAX(0,?-updated))/1000"),
+                          ("spent", "spent"), ("power", "power")):
+            args = (pid, now) if key == "seconds" else (pid,)
+            rows = self._all(f"""SELECT p.name,p.id=? AS me,{expr} AS value
+                                 FROM players p JOIN rooms r ON r.id=p.room
+                                 ORDER BY value DESC,p.id LIMIT 100""", *args)
+            for row in rows:
+                row["me"] = bool(row["me"])
+            ranks[key] = rows
+        return dict(me=me, items=items, zones=ZONE_INFO, rarities=RARITIES, party=party,
+                    battle=battle, log=log, results=results, market=market, feed=feed, ranks=ranks,
+                    wallet=wallet.info(self, p["id"]))
+
+
+def make_server(host, port, game):
+    class Handler(BaseHTTPRequestHandler):
+        def _reply(self, status, content, mime="application/json; charset=utf-8"):
+            if not isinstance(content, bytes):
+                content = json.dumps(content, ensure_ascii=False).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(content)))
+            cache = "private, max-age=3600" if mime.startswith(("image/", "font/")) else "no-store"
+            self.send_header("Cache-Control", cache)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            self.wfile.write(content)
+
+        def _dispatch(self):
+            path = urlsplit(self.path).path
+            token = self.headers.get("Authorization", "")
+            token = token[7:] if token.startswith("Bearer ") else None
+            if self.command == "GET":
+                if path == "/api/state":
+                    return self._reply(200, game.state(token))
+                # Static files are strictly confined to the public directory.
+                path = "index.html" if path == "/" else unquote(path[1:])
+                require("\0" not in path, "Не найдено", 404)
+                file = (PUBLIC / path).resolve()
+                require(file.is_relative_to(PUBLIC) and file.is_file(), "Не найдено", 404)
+                mime = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
+                if mime.startswith("text/"):
+                    mime += "; charset=utf-8"
+                return self._reply(200, file.read_bytes(), mime)
+            require(path in ("/api/login", "/api/action"), "Не найдено", 404)
+            size = self.headers.get("Content-Length", "")
+            require(size.isdigit() and len(size) < 6 and 0 < int(size) <= 8192, "Неверный размер запроса")
+            try:
+                data = json.loads(self.rfile.read(int(size)))
+            except (ValueError, RecursionError):
+                raise GameError("Неверный JSON")
+            require(isinstance(data, dict), "Неверный формат команды")
+            if path == "/api/login":
+                return self._reply(200, game.login(data.get("name")))
+            return self._reply(200, game.action(token, data))
+
+        def do_GET(self):
+            try:
+                self._dispatch()
+            except GameError as exc:
+                self._reply(exc.status, {"error": str(exc)})
+            except (ConnectionError, TimeoutError):
+                pass
+            except Exception:
+                import traceback
+                traceback.print_exc()
+                self._reply(500, {"error": "Ошибка сервера"})
+
+        do_POST = do_GET
+
+        def log_message(self, *args):
+            pass
+
+    return ThreadingHTTPServer((host, port), Handler)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--db", default=str(PUBLIC.parent / "game.sqlite3"))
+    args = parser.parse_args()
+    game = Game(args.db)
+    stop = threading.Event()
+
+    def worker():
+        while not stop.wait(0.4):
+            try:
+                game.tick()
+            except Exception:
+                import traceback
+                traceback.print_exc()
+
+    with make_server(args.host, args.port, game) as server:
+        stop_wallet = wallet.start(game)
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+        print(f"http://{args.host}:{server.server_port}/", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            stop.set()
+            thread.join()
+            stop_wallet()
+            game.close()
+
+
+if __name__ == "__main__":
+    main()
