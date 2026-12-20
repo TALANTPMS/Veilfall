@@ -22,15 +22,27 @@
   const box=document.getElementById('chests');if(!box||!S)return;
   if(!S.chain){put('chests',`<p class="chainOff">${L('Этот сервер бросает добычу сам: проверить её нельзя. Так работает только демо.','This server rolls loot itself, so it cannot be checked. Only the demo does this.')}</p>`);return}
   remember();
-  const sealed=S.chests.filter(c=>!c.hash),opened=S.chests.filter(c=>c.hash),next=[...sealed].reverse().find(c=>c.height),last=opened.find(c=>c.items.length)||opened[0],tip=S.chain.tip;
+  const sealed=S.chests.filter(c=>!c.hash),opened=S.chests.filter(c=>c.hash),next=[...sealed].reverse().find(c=>c.height),last=opened[0],tip=S.chain.tip;
   const ids=new Set(opened.map(c=>c.id)),newly=opened.some(c=>!before.has(c.id))&&before.size;before=ids;
   if(newly){fresh=Date.now();if(sound)chime(520,.25,0,.05,880)}
-  const left=next?Math.max(1,next.height+S.chain.depth-tip):0;
-  const cubes=next?Array.from({length:6},(_,i)=>next.height+S.chain.depth-5+i).map(h=>`<i class="${h<=tip?'mined':''} ${h===next.height?'key':''}" title="${num(h)}"><b>${h===next.height?art(false):''}</b><small>${String(h).slice(-3)}</small></i>`).join(''):'';
-  put('chests',`<div class="chestNow">${art(false)}<div><b>${!S.chain.online?L('Сеть не отвечает. Сундуки ждут, бой идёт.','The network is silent. Chests wait, combat goes on.'):next?L(`Сундук откроет блок ${num(next.height)}`,`Block ${num(next.height)} will open this chest`):L('Победи, и появится сундук','Win a fight to get a chest')}</b>
-   <span>${next?wins(next)+' · '+L(`осталось блоков: ${left}, около ${left*25} с`,`${left} block${left>1?'s':''} left, about ${left*25} s`)+(sealed.length>1?L(` · закрыто сундуков: ${sealed.length}`,` · ${sealed.length} sealed`):''):L('Что внутри, решит блок Zcash, которого ещё нет','A Zcash block that does not exist yet decides what is inside')}</span></div></div>
-   <div class="chainLine">${cubes}</div>
-   <div class="chestLast ${Date.now()-fresh<2600?'flash':''}">${last?`${art(true)}<div><b>${loot(last).map(i=>`<span style="color:${palette[i.rarity]}">${label(i)}</span>`).join(', ')||L(last.items.length?'Предмет уже не у вас':'Пусто',last.items.length?'The item has left your bag':'Empty')}</b><span>${L(`Открыл блок ${num(last.height)}`,`Opened by block ${num(last.height)}`)}</span></div>${btn('chest:'+last.id,L('Проверить сундук','Check this chest'),'gold')}`:`<span>${L('Здесь появится первый открытый сундук','Your first opened chest will appear here')}</span>`}</div>
+  const left=next?Math.max(0,next.height+S.chain.depth-tip):0;
+  const cubes=next&&S.chain.online?Array.from({length:6},(_,i)=>next.height+S.chain.depth-5+i).map(h=>`<i class="${h<=tip?'mined':''} ${h===next.height?'key':''}" title="${num(h)}"><b>${h===next.height?art(false):''}</b><small>${String(h).slice(-3)}</small></i>`).join(''):'';
+  let title, hint;
+  if(!sealed.length){
+   title=L('Выиграй бой, чтобы получить сундук','Win a fight to earn a chest');
+   hint=!S.chain.online?L('Новые сундуки дождутся связи с Zcash. Результат появится здесь.','New chests will wait for Zcash to reconnect. The result will appear here.'):S.me.wins===0?L('В первом сундуке точно будет предмет.','Your first chest is guaranteed to contain an item.'):L('В следующих сундуках предмет может не выпасть.','Later chests may be empty.');
+  }else if(!S.chain.online||!next){
+   title=L('Сундук получен. Ждём сеть Zcash','Chest earned. Waiting for Zcash');
+   hint=L('Когда сеть ответит, сундук откроется сам. Можешь играть дальше.','Once the network responds, the chest opens automatically. You can keep playing.');
+  }else{
+   title=L('Сундук получен. Откроется сам','Chest earned. It opens automatically');
+   hint=left?L(`Добычу решит блок №${num(next.height)}. Осталось блоков: ${left}.`,`Block ${num(next.height)} decides the loot. Blocks remaining: ${left}.`):L('Нужные блоки уже есть. Ждём результат.','The blocks are ready. Waiting for the result.');
+  }
+  const reward=last&&loot(last).map(i=>`<span style="color:${palette[i.rarity]}">${label(i)}</span>`).join(', ');
+  put('chests',`<div class="chestGuide"><b>${L('Сундуки Zcash','Zcash chests')}</b><span>${L('Победи → дождись блока Zcash Testnet → получи результат. Открытие бесплатное и автоматическое.','Win → wait for a Zcash Testnet block → see your result. Chests open free and automatically.')}</span></div>
+   <div class="chestNow">${art(false)}<div><b>${title}</b><span>${hint}${sealed.length>1?L(` В ожидании: ${sealed.length}.`,` Waiting: ${sealed.length}.`):''}</span></div></div>
+   ${cubes?`<div class="chainLine">${cubes}</div>`:''}
+   <div class="chestLast ${Date.now()-fresh<2600?'flash':''}">${last?`${art(true)}<div><b>${L('Сундук открыт','Chest opened')}${reward?' · '+reward:''}</b><span>${reward?L('Предмет уже в инвентаре.','The item is already in your inventory.'):last.items.length?L('Предмета больше нет в инвентаре.','The item is no longer in your inventory.'):L('Предмет в инвентарь не добавлен.','No item was added to your inventory.')}</span></div>${btn('chest:'+last.id,L('Как проверить?','Verify result'),'link')}`:`<span>${L('Результат появится здесь после открытия.','The result will appear here when the chest opens.')}</span>`}</div>
    ${S.season?`<p class="season">${L('Сезон Build Weekend: ускоренный прогресс','Build Weekend season: faster progress')}</p>`:''}
    ${broken?`<p class="chainOff" role="alert">${L(`Сервер обещал сундуку блок ${num(broken.was)}, а назвал ${num(broken.now)}. Не доверяй этой добыче.`,`The server promised block ${num(broken.was)} and now names ${num(broken.now)}. Do not trust this loot.`)}</p>`:''}`)
  }

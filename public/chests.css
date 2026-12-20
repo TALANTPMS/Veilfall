@@ -19,3 +19,5 @@
 #lang{min-width:44px;min-height:40px;font-weight:700}
 .actor.leader>img{transform:scale(1.28);transform-origin:50% 100%;filter:drop-shadow(0 0 10px #ffce54)}
 .actor.leader .tag{color:#ffce54}
+
+.chestGuide{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 12px;padding-bottom:11px;border-bottom:1px solid #ffffff1a}.chestGuide b{color:#f4d27a}.chestNow>div,.chestLast>div{min-width:0}.chestLast>div{flex:1}
