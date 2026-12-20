@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
+import ipaddress
 import json
 import mimetypes
+import os
 import random
 import re
 import secrets
@@ -30,9 +33,8 @@ REVIVE_TURNS = 2  # 4.8 seconds on the same deterministic AFK clock.
 BATCH = 600
 RARITIES = ("Обычный", "Необычный", "Редкий", "Эпический",
             "Мифический", "Легендарный", "Ультра", "Нереальный")
-# One roll per player per victory. Integer weights per million, shared by UI and combat.
-# Zones 8–15 add only uncommon and rare gear; epic and higher odds are unchanged.
-ZONES = [
+# Baseline weights per million. Keep one seasonal table for both combat and the UI.
+BASE_ZONES = [
     ('Лесная опушка', ('slug',), (3000, 800, 0, 0, 0, 0, 0, 0)),
     ('Глухая чаща', ('hare', 'slug'), (5100, 1100, 0, 0, 0, 0, 0, 0)),
     ('Волчий склон', ('wolf', 'hare'), (5600, 1400, 300, 0, 0, 0, 0, 0)),
@@ -49,6 +51,19 @@ ZONES = [
     ('Лунная обсерватория', ('starwarden', 'relicguard'), (2460, 11787, 8993, 1190, 635, 325, 98, 12)),
     ('Сердце Завесы', ('veilwyrm',), (2200, 14140, 11030, 1350, 750, 380, 135, 15)),
 ]
+SEASON_MULTIPLIERS = (22, 18, 14, 12, 10, 8, 7, 6, 5, 4, 3, 2.5, 2, 1.6, 1.4)
+FIRST_CHEST = (800000, 200000, 0, 0, 0, 0, 0, 0)
+ZONES = [
+    (name, foes, tuple(round(weight * (m if tier < 3 else 1 + (m - 1) / 4))
+                       for tier, weight in enumerate(weights)))
+    for (name, foes, weights), m in zip(BASE_ZONES, SEASON_MULTIPLIERS, strict=True)
+]
+
+
+def drop_weights(zone, win):
+    return FIRST_CHEST if win == 1 else ZONES[zone - 1][2]
+
+
 ARENAS = ("wood", "wood", "day", "day", "day", "night", "night", "night", "fire", "fire",
           "frost", "aqueduct", "mire", "observatory", "veil")
 BOSS_ZONES = {10: 3, 15: 3}
@@ -91,7 +106,16 @@ EQUIPMENT = (
     ("pet", "hawk", None, 7, 0, 10, "Ястреб"),
     ("pet", "hound", None, 3, 2, 20, "Гончая"),
 )
-COSTS = (1000, 2500, 6000, 15000, 35000, 85000, 200000, 500000)
+COSTS = (1000, 2500, 60000, 150000, 350000, 850000, 2000000, 5000000)
+SALVAGE = (15, 40)
+MIN_TRADE_RARITY = 2
+LOT_LIMIT = 10
+LOT_TTL_MS = 72 * 60 * 60 * 1000
+KEEPER_ID = 0
+# (variant, rarity). Each lot is one specific, unupgraded item.
+KEEPER_STOCK = ((0, 2), (1, 2), (2, 3), (6, 3), (12, 4), (14, 2))
+LOGIN_LIMIT = 5
+LOGIN_WINDOW_MS = 10 * 60 * 1000
 MAX_PRICE = 1_000_000_000
 MAX_UPGRADE = 10
 # Common gear is useful immediately without multiplying every slot through +10.
@@ -118,19 +142,23 @@ CREATE TABLE IF NOT EXISTS players (
  level INTEGER NOT NULL DEFAULT 1, xp INTEGER NOT NULL DEFAULT 0,
  coins INTEGER NOT NULL DEFAULT 0 CHECK(coins>=0), wins INTEGER NOT NULL DEFAULT 0,
  losses INTEGER NOT NULL DEFAULT 0, elapsed INTEGER NOT NULL DEFAULT 0,
- zats INTEGER NOT NULL DEFAULT 0 CHECK(zats>=0), spent INTEGER NOT NULL DEFAULT 0, power INTEGER NOT NULL DEFAULT 0
+ zats INTEGER NOT NULL DEFAULT 0 CHECK(zats>=0), opened INTEGER NOT NULL DEFAULT 0, power INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS members ON players(room);
+CREATE TABLE IF NOT EXISTS registrations (address_hash TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS registration_time ON registrations(at);
+CREATE INDEX IF NOT EXISTS registration_address ON registrations(address_hash);
 CREATE TABLE IF NOT EXISTS items (
- id INTEGER PRIMARY KEY, owner INTEGER NOT NULL REFERENCES players, slot TEXT NOT NULL, variant INTEGER NOT NULL, upgrade INTEGER NOT NULL DEFAULT 0,
+ id INTEGER PRIMARY KEY AUTOINCREMENT, owner INTEGER NOT NULL REFERENCES players, slot TEXT NOT NULL, variant INTEGER NOT NULL, upgrade INTEGER NOT NULL DEFAULT 0,
  rarity INTEGER NOT NULL, equipped INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_per_slot ON items(owner,slot) WHERE equipped=1;
 CREATE INDEX IF NOT EXISTS inventory ON items(owner);
 CREATE TABLE IF NOT EXISTS lots (
  id INTEGER PRIMARY KEY AUTOINCREMENT, item INTEGER UNIQUE NOT NULL REFERENCES items,
- seller INTEGER NOT NULL REFERENCES players, price INTEGER NOT NULL CHECK(price>0)
+ seller INTEGER NOT NULL REFERENCES players, price INTEGER NOT NULL CHECK(price>0), expires INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS seller_lots ON lots(seller);
 CREATE TABLE IF NOT EXISTS events (
  id INTEGER PRIMARY KEY, player INTEGER NOT NULL REFERENCES players, at INTEGER NOT NULL,
  kind TEXT NOT NULL, text TEXT NOT NULL
@@ -168,6 +196,10 @@ def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def base_price(slot, tier):
+    return COSTS[tier] * (5 if slot == "pet" else 1)
+
+
 def catalog(item):
     slot, kind, skill, attack, armor, hp, name = EQUIPMENT[item["variant"]]
     tier, plus = item["rarity"], item["upgrade"]
@@ -177,11 +209,13 @@ def catalog(item):
     else:
         factor = (1, 2, 3, 5, 8, 12, 18, 26)[tier] + plus
         attack, armor, hp = (n * factor for n in (attack, armor, hp))
-    base = COSTS[tier] * (5 if slot == "pet" else 1)
+    base = base_price(slot, tier)
     cost = 0 if plus >= MAX_UPGRADE else 10 * (plus + 1) ** 2 * (tier + 1)
     return dict(id=item["id"], slot=slot, kind=kind, name=name, rarity=tier, skill=skill,
                 attack=attack, armor=armor, hp=hp, base=base,
-                upgrade=plus, cost=cost, equipped=bool(item["equipped"]), listed=bool(item.get("listed")))
+                upgrade=plus, cost=cost, equipped=bool(item["equipped"]), listed=bool(item.get("listed")),
+                sellable=tier >= MIN_TRADE_RARITY,
+                salvage=SALVAGE[tier] if tier < len(SALVAGE) else 0)
 
 
 def stats(p, equipment):
@@ -205,7 +239,7 @@ XP_PER_WIN = (1, 2, 3, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10)
 
 
 def next_xp(level):
-    return 56 + 24 * level * level
+    return 5 * level * level if level < 6 else 30 * level * level - 900
 
 
 def battle_health(battle):
@@ -383,26 +417,78 @@ def combat_step(battle, players, at):
 
 class Game:
     """SQLite is authoritative. A transaction covers the clock, combat and all awards."""
-    def __init__(self, db_path, clock=time.time, rng=None):
+    def __init__(self, db_path, clock=time.time, rng=None, *, snapshot=None):
         self.clock = clock
         self.rng = rng if rng is not None else random.SystemRandom()
         self.lock = threading.RLock()
         self.db = sqlite3.connect(db_path, isolation_level=None, timeout=15, check_same_thread=False)
         self.db.row_factory = lambda cur, row: dict(zip([col[0] for col in cur.description], row))
+        if snapshot is not None:
+            self.db.deserialize(snapshot)
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        with self._transaction(initializing=True) as now:
+            self._prepare_season(now)
+
+    def _prepare_season(self, now):
+        # A pre-season save can have cheaper lots, including common gear.
+        # Retire those offers without changing ownership or charging anyone.
+        if not self._one("SELECT 1 FROM pragma_table_info('players') WHERE name='opened'"):
+            self.db.execute("ALTER TABLE players ADD COLUMN opened INTEGER NOT NULL DEFAULT 0")
+        if not self._one("SELECT 1 FROM pragma_table_info('lots') WHERE name='expires'"):
+            self.db.execute("ALTER TABLE lots ADD COLUMN expires INTEGER NOT NULL DEFAULT 0")
+            kept = {}
+            for row in self._all("""SELECT i.*,l.id AS lot,l.seller,l.price FROM lots l
+                                    JOIN items i ON i.id=l.item ORDER BY l.id DESC"""):
+                seller = row["seller"]
+                if (row["rarity"] < MIN_TRADE_RARITY or row["price"] < catalog(row)["base"]
+                        or kept.get(seller, 0) >= LOT_LIMIT):
+                    self.db.execute("DELETE FROM lots WHERE id=?", (row["lot"],))
+                else:
+                    kept[seller] = kept.get(seller, 0) + 1
+            self.db.execute("UPDATE lots SET expires=?", (now + LOT_TTL_MS,))
+        self.db.execute("CREATE INDEX IF NOT EXISTS lot_expiry ON lots(expires)")
+        if not self._one("SELECT 1 FROM players WHERE id=?", KEEPER_ID):
+            self.db.execute("INSERT INTO rooms(id,active,updated) VALUES(?,0,?)", (KEEPER_ID, now))
+            # Neither the internal name nor the digest can be produced by a login.
+            self.db.execute("""INSERT INTO players(id,name,normalized,digest,room)
+                               VALUES(?,'Смотритель','@keeper','!',?)""", (KEEPER_ID, KEEPER_ID))
+            for variant, tier in KEEPER_STOCK:
+                self._stock(variant, tier, now)
+
+    def _stock(self, variant, tier, now):
+        slot = EQUIPMENT[variant][0]
+        item = self.db.execute("INSERT INTO items(owner,slot,variant,rarity) VALUES(?,?,?,?)",
+                               (KEEPER_ID, slot, variant, tier)).lastrowid
+        self._list(item, KEEPER_ID, base_price(slot, tier), now)
+
+    def _list(self, item, seller, price, now):
+        self.db.execute("INSERT INTO lots(item,seller,price,expires) VALUES(?,?,?,?)",
+                        (item, seller, price, now + LOT_TTL_MS))
+
+    def _expire_lots(self, now):
+        # Run before wallet receipt lookup too. A late payment stays on balance.
+        expired = self._all("SELECT item,price FROM lots WHERE expires<=? AND seller=?",
+                            now, KEEPER_ID)
+        self.db.execute("DELETE FROM lots WHERE expires<=?", (now,))
+        for row in expired:
+            self._list(row["item"], KEEPER_ID, row["price"], now)
 
     def close(self):
         with self.lock:
             self.db.close()
 
     @contextmanager
-    def _transaction(self):
+    def _transaction(self, *, initializing=False):
         with self.lock:
             self.db.execute("BEGIN IMMEDIATE")
             try:
-                yield int(round(self.clock() * 1000))
+                now = int(round(self.clock() * 1000))
+                if not initializing:
+                    self._expire_lots(now)
+                    self.db.execute("DELETE FROM registrations WHERE at<=?", (now - LOGIN_WINDOW_MS,))
+                yield now
                 self.db.commit()
             except BaseException:
                 self.db.rollback()
@@ -455,13 +541,19 @@ class Game:
             self.db.execute("UPDATE players SET power=:power WHERE id=:id", p)
         self._save(r)
 
-    def login(self, name):
+    def login(self, name, *, address=None):
         require(isinstance(name, str), "Введите ник")
         name = unicodedata.normalize("NFC", name.strip())
         require(re.fullmatch(r"[\w -]{2,18}", name) and any(c.isalnum() for c in name),
                 "Ник от 2 до 18 знаков. Буквы, цифры, пробел, дефис или подчёркивание")
         token = secrets.token_urlsafe(32)
         with self._transaction() as now:
+            if address is not None:
+                # The reservation commits only if this transaction creates a hero.
+                addr = digest(address)
+                count = self._one("SELECT COUNT(*) AS n FROM registrations WHERE address_hash=?", addr)
+                require(count["n"] < LOGIN_LIMIT, "Не более 5 новых героев за 10 минут", 429)
+                self.db.execute("INSERT INTO registrations VALUES(?,?)", (addr, now))
             key = name.casefold()
             require(not self._one("SELECT id FROM players WHERE normalized=?", key), "Ник уже занят", 409)
             room = self._new_room(now)
@@ -473,8 +565,10 @@ class Game:
             return dict(token=token, state=self._snapshot(pid, r, now))
 
     def _drop(self, p, zone, at):
+        # Count resolutions, including empty ones. A pending chest is not opened.
+        p["opened"] += 1
         roll = int(self.rng.random() * 1_000_000)
-        for tier, weight in enumerate(ZONES[zone-1][2]):
+        for tier, weight in enumerate(drop_weights(zone, p["wins"])):
             if roll < weight:
                 variant_roll = self.rng.random()
                 if zone >= 3 and variant_roll >= 0.995:
@@ -502,7 +596,7 @@ class Game:
         xp = XP_PER_WIN[zone - 1]
         p["xp"] += xp
         text = f"Победа · {name} · +{coins} монет · +{xp} опыта"
-        if p["xp"] >= next_xp(p["level"]):
+        while p["xp"] >= next_xp(p["level"]):
             p["xp"] -= next_xp(p["level"])
             p["level"] += 1
             p.update(stats(p, p["gear"]))
@@ -545,7 +639,7 @@ class Game:
         for p in players:
             p["elapsed"] += at - r["updated"]
             self.db.execute("""UPDATE players SET elapsed=:elapsed, level=:level, xp=:xp, coins=:coins,
-                wins=:wins, losses=:losses, power=:power WHERE id=:id""", p)
+                wins=:wins, losses=:losses, opened=:opened, power=:power WHERE id=:id""", p)
             if turns > 20 or (p["elapsed"] // TURN_MS) % 40 < turns:
                 self.db.execute("""DELETE FROM events WHERE player=? AND id < (
                     SELECT id FROM events WHERE player=? ORDER BY id DESC LIMIT 1 OFFSET 599)""",
@@ -591,25 +685,38 @@ class Game:
         seller, amount = offer["seller"], offer["price"]
         require(pid != seller, "Собственный лот купить нельзя")
         require(seller == offer["owner"] and not item["equipped"], "Лот недоступен", 409)
-        require(item["base"] <= amount <= MAX_PRICE, "Цена лота недействительна", 409)
+        require(item["sellable"] and item["base"] <= amount <= MAX_PRICE, "Цена лота недействительна", 409)
         require(self._number(price, MAX_PRICE) == amount, "Цена отличается от цены лота", 409)
-        debit = self.db.execute("""UPDATE players SET zats=zats-?,spent=spent+?
-                                   WHERE id=? AND zats>=?""", (amount, amount, pid, amount))
+        debit = self.db.execute("""UPDATE players SET zats=zats-?
+                                   WHERE id=? AND zats>=?""", (amount, pid, amount))
         require(debit.rowcount == 1, "Недостаточно средств Zcash Testnet", 409)
         self.db.execute("UPDATE players SET zats=zats+? WHERE id=?", (amount, seller))
         self.db.execute("UPDATE items SET owner=? WHERE id=?", (pid, item["id"]))
         self.db.execute("DELETE FROM lots WHERE id=?", (lot_id,))
         self._event(pid, now, "market", f"Покупка · {item['name']} · −{amount} затоши")
-        self._event(seller, now, "market", f"Продажа · {item['name']} · +{amount} затоши")
+        if seller == KEEPER_ID:
+            self._stock(offer["variant"], offer["rarity"], now)
+        else:
+            self._event(seller, now, "market", f"Продажа · {item['name']} · +{amount} затоши")
 
     def _market(self, pid, data, now):
         action = data["action"]
-        if action == "sell":
+        if action in ("sell", "salvage"):
             item = self._owned(pid, data.get("item"))
             require(not item["equipped"], "Сначала снимите предмет")
+            if action == "salvage":
+                coins = item["salvage"]
+                require(coins, "Разобрать можно только обычный или необычный предмет")
+                self.db.execute("DELETE FROM items WHERE id=?", (item["id"],))
+                self.db.execute("UPDATE players SET coins=coins+? WHERE id=?", (coins, pid))
+                self._event(pid, now, "info", f"Разбор · {item['name']} · +{coins} монет")
+                return
+            require(item["sellable"], "На рынке продаются предметы от редкого и выше")
+            count = self._one("SELECT COUNT(*) AS n FROM lots WHERE seller=?", pid)
+            require(count["n"] < LOT_LIMIT, "Можно выставить не более 10 лотов", 409)
             price = self._number(data.get("price"), MAX_PRICE)
             require(price >= item["base"], f"Минимальная цена {item['base']} затоши")
-            self.db.execute("INSERT INTO lots(item,seller,price) VALUES(?,?,?)", (item["id"], pid, price))
+            self._list(item["id"], pid, price, now)
             self._event(pid, now, "market", f"Выставлено · {item['name']} · {price} затоши")
         else:
             lot = self._number(data.get("lot"))
@@ -747,7 +854,7 @@ class Game:
                     r = self._party(self._auth(token), r, destination, data, now)
                 elif action in ("equip", "unequip", "upgrade"):
                     self._equipment(pid, r, data, now)
-                elif action in ("sell", "buy", "cancel"):
+                elif action in ("sell", "buy", "cancel", "salvage"):
                     self._market(pid, data, now)
                 else:
                     raise GameError("Неизвестное действие")
@@ -774,17 +881,17 @@ class Game:
         players = self._players(r["id"])
         p = next(m for m in players if m["id"] == pid)
         me = {k: p[k] for k in ("id", "name", "level", "xp", "coins", "zats", "wins", "losses",
-                                "spent", "attack", "armor", "maxHp", "power", "skills", "pet",
+                                "opened", "attack", "armor", "maxHp", "power", "skills", "pet",
                                 "baseAttack", "baseArmor", "baseHp")}
         fraction = max(0, now - r["updated"]) if r["active"] else 0
         me.update(nextXp=next_xp(p["level"]), maxZone=min(len(ZONES), p["level"]),
                   seconds=(p["elapsed"] + fraction) // 1000)
         items = [catalog(it) for it in self._all("""SELECT i.*,l.id AS listed FROM items i
             LEFT JOIN lots l ON l.item=i.id WHERE i.owner=? ORDER BY i.id DESC""", pid)]
-        offers = self._all("""SELECT i.*, l.id AS listed,l.price,l.seller FROM lots l
+        offers = self._all("""SELECT i.*, l.id AS listed,l.price,l.seller,l.expires FROM lots l
                               JOIN items i ON i.id=l.item ORDER BY l.id DESC""")
         market = [dict(id=it["listed"], price=it["price"], mine=it["seller"] == pid,
-                       item=catalog(it)) for it in offers]
+                       shop=it["seller"] == KEEPER_ID, expiresAt=it["expires"], item=catalog(it)) for it in offers]
         party = dict(code=r["code"], leader=r["leader"],
                      members=[{key: m[key] for key in ("id", "name", "level", "power", "pet")}
                               for m in players])
@@ -809,23 +916,73 @@ class Game:
         hidden = self._public_qa_names()
         placeholders = ",".join("?" for _ in hidden)
         feed_where = f"WHERE name NOT IN ({placeholders})" if hidden else ""
-        ranks_where = f"WHERE p.name NOT IN ({placeholders})" if hidden else ""
+        ranks_where = f"AND p.name NOT IN ({placeholders})" if hidden else ""
         feed = self._all(f"SELECT * FROM feed {feed_where} ORDER BY at DESC,id DESC LIMIT 30", *hidden)
         ranks = {}
         for key, expr in (("seconds", "(elapsed+active*MAX(0,?-updated))/1000"),
-                          ("spent", "spent"), ("power", "power")):
+                          ("opened", "opened"), ("power", "power")):
             args = (pid, now) if key == "seconds" else (pid,)
             rows = self._all(f"""SELECT p.name,p.id=? AS me,{expr} AS value
                                  FROM players p JOIN rooms r ON r.id=p.room
-                                 {ranks_where}
-                                 ORDER BY value DESC,p.id LIMIT 100""", *args, *hidden)
+                                 WHERE p.id != ? {ranks_where}
+                                 ORDER BY value DESC,p.id LIMIT 100""", *args, KEEPER_ID, *hidden)
             for row in rows:
                 row["me"] = bool(row["me"])
             ranks[key] = rows
-        return dict(me=me, items=items, zones=ZONE_INFO, rarities=RARITIES, party=party,
+        return dict(season=True, me=me, items=items, zones=ZONE_INFO, rarities=RARITIES, party=party,
                     battle=battle, enemyThreats={e["id"]: enemy_threat(e, p) for e in battle["enemies"]},
                     log=log, results=results, market=market, feed=feed, ranks=ranks,
                     wallet=wallet.info(self, p["id"]))
+
+
+CSP = ("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+       "connect-src 'self' https://api.testnet.cipherscan.app; base-uri 'none'; "
+       "form-action 'none'; frame-ancestors 'none'")
+
+
+def client_address(peer, forwarded):
+    # The one trusted reverse proxy must append or replace the final address.
+    if os.getenv("VEILFALL_PROXY") == "1" and forwarded:
+        candidate = forwarded.rsplit(",", 1)[-1].strip()
+        try:
+            if "%" not in candidate:
+                peer = str(ipaddress.ip_address(candidate))
+        except ValueError:
+            pass
+    try:
+        ip = ipaddress.ip_address(peer)
+    except ValueError:
+        return "unknown"
+    return str(getattr(ip, "ipv4_mapped", None) or ip)
+
+
+def accepts_gzip(header):
+    # An explicit gzip;q=0 overrides a wildcard in either order.
+    wildcard = False
+    for part in header.lower().split(","):
+        encoding, _, params = part.partition(";")
+        encoding = encoding.strip()
+        if encoding not in ("gzip", "*"):
+            continue
+        q = params.strip().partition("=")
+        try:
+            enabled = not params or (q[0].strip() == "q" and 0 < float(q[2]) <= 1)
+        except ValueError:
+            enabled = False
+        if encoding == "gzip":
+            return enabled
+        wildcard = enabled
+    return wildcard
+
+
+def response_body(content, accept_encoding, headers):
+    headers.append(("Content-Security-Policy", CSP))
+    if len(content) > 1024:
+        headers.append(("Vary", "Accept-Encoding"))
+        if accepts_gzip(accept_encoding):
+            headers.append(("Content-Encoding", "gzip"))
+            return gzip.compress(content, compresslevel=1)
+    return content
 
 
 def make_server(host, port, game):
@@ -833,7 +990,11 @@ def make_server(host, port, game):
         def _reply(self, status, content, mime="application/json; charset=utf-8"):
             if not isinstance(content, bytes):
                 content = json.dumps(content, ensure_ascii=False).encode()
+            headers = []
+            content = response_body(content, ",".join(self.headers.get_all("Accept-Encoding", [])), headers)
             self.send_response(status)
+            for key, value in headers:
+                self.send_header(key, value)
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(content)))
             cache = "private, max-age=3600" if mime.startswith(("image/", "font/")) else "no-store"
@@ -868,7 +1029,9 @@ def make_server(host, port, game):
                 raise GameError("Неверный JSON")
             require(isinstance(data, dict), "Неверный формат команды")
             if path == "/api/login":
-                return self._reply(200, game.login(data.get("name")))
+                forwarded = ",".join(self.headers.get_all("X-Forwarded-For", []))
+                address = client_address(self.client_address[0], forwarded)
+                return self._reply(200, game.login(data.get("name"), address=address))
             return self._reply(200, game.action(token, data))
 
         def do_GET(self):

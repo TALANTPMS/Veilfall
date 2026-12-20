@@ -61,7 +61,7 @@ class Behavior:
         self.assertEqual(first['state']['items'], [])
         self.assertEqual(first['state']['wallet'], {'mode': 'offline', 'online': False})
         self.assertEqual(len(first['state']['zones']), 15)
-        self.assertEqual(server.ZONES[0][2][0], 3000)
+        self.assertEqual(server.ZONES[0][2][0], 66000)
         lead = invoke(self.store, 'action', 'POST', {'action': 'create'}, first['token'])
         self.assertEqual(lead['status'], 200, lead['body'])
         joined = invoke(self.store, 'action', 'POST',
@@ -95,13 +95,13 @@ class HostedTests(Behavior, unittest.TestCase):
             with closing(HostedGame(":memory:")) as game:
                 game.db.deserialize(self.store.data)
                 item = game.db.execute("INSERT INTO items(owner,slot,variant,rarity) VALUES (?,?,?,?)",
-                                       (seller["state"]["me"]["id"], "decor", 13, 0)).lastrowid
+                                       (seller["state"]["me"]["id"], "decor", 13, 2)).lastrowid
                 self.store.data = game.db.serialize()
-            sale = invoke(self.store, "action", "POST", {"action": "sell", "item": item, "price": 1000},
+            sale = invoke(self.store, "action", "POST", {"action": "sell", "item": item, "price": 60000},
                           seller["token"])
             self.assertEqual(sale["status"], 200, sale)
             lot = sale["body"]["market"][0]["id"]
-            receipt = {"txid": "c"*64, "pool": "orchard", "index": 0, "amount": 1000,
+            receipt = {"txid": "c"*64, "pool": "orchard", "index": 0, "amount": 60000,
                        "memo": buyer["state"]["wallet"]["memo"], "lot": lot, "confirmations": 3}
             payload = {"network": "testnet", "address": address, "receipts": [receipt]}
             post = lambda payload, token: invoke(self.store, "wallet_sync", "POST", payload, token)
@@ -114,7 +114,8 @@ class HostedTests(Behavior, unittest.TestCase):
             sold = invoke(self.store, "state", "GET", token=seller["token"])["body"]
             self.assertTrue(bought["wallet"]["online"])
             self.assertEqual([x["id"] for x in bought["items"]], [item])
-            self.assertEqual((sold["me"]["zats"], bought["me"]["zats"], bought["me"]["spent"]), (1000, 0, 1000))
+            self.assertEqual((sold["me"]["zats"], bought["me"]["zats"]), (60000, 0))
+            self.assertEqual(set(bought["ranks"]), {"seconds", "power", "opened"})
             with patch.dict(os.environ, {"VERCEL_ENV": "production"}):
                 self.assertEqual(post(payload, key)["status"], 404)
 
@@ -123,6 +124,14 @@ class HostedTests(Behavior, unittest.TestCase):
             self.assertEqual(invoke(self.store, 'ready', 'GET')['body'], {'ready': True})
             probe.assert_called_once_with()
             self.assertIsNone(self.store.data)
+
+    def test_registration_limit_and_keeper_survive_snapshot_reloads(self):
+        for i in range(5):
+            login = invoke(self.store, "login", "POST", {"name": f"Hero{i}"})
+            self.assertEqual(login["status"], 200)
+            self.assertEqual(len(login["body"]["state"]["market"]), 6)
+            self.assertEqual(login["headers"]["Content-Security-Policy"], server.CSP)
+        self.assertEqual(invoke(self.store, "login", "POST", {"name": "Hero5"})["status"], 429)
 
     def test_requires_auth_and_methods_before_opening_storage(self):
         with patch.object(self.store, 'locked', side_effect=AssertionError):

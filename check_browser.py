@@ -24,6 +24,7 @@ def inspect(browser):
     def new(context=None):
         pg=(context or browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True)).new_page()
         pg.on('pageerror',lambda e:errors.append(str(e)))
+        pg.on('console',lambda msg:errors.append(msg.text) if msg.type=='error' else None)
         pg.set_default_timeout(5500)
         return pg
     def login(page,base,name):
@@ -47,9 +48,11 @@ def inspect(browser):
                    document.dispatchEvent(new Event('visibilitychange'))""")
     clock[0]+=20
     a.wait_for_timeout(1300)
-    assert prod._one("SELECT wins FROM players")['wins']==0
+    def wins_of_first():
+        return prod._one("SELECT wins FROM players WHERE id=1")['wins']
+    assert wins_of_first()==0
     prod.tick()
-    assert prod._one("SELECT wins FROM players")['wins']==1
+    assert wins_of_first()==1
     a.evaluate("""delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))""")
     expect(a.locator('#summary .stats strong').first).to_have_text('1')
     cdp=session.new_cdp_session(a)
@@ -60,19 +63,19 @@ def inspect(browser):
     a.wait_for_timeout(200)
     print('Hidden-state simulation and catchup OK')
     a.reload()
-    expect(a.locator('#summary')).to_contain_text('Уровень 2')
-    assert prod._one('select wins from players')['wins']==3
+    expect(a.locator('#summary')).to_contain_text('Уровень 1')
+    assert wins_of_first()==3
     print('Frozen tab OK')
     a.close()
     clock[0]+=120
     a=new(session)
     a.goto(base)
     a.wait_for_selector('#hud')
-    wins=prod._one('select wins from players')['wins']
+    wins=wins_of_first()
     assert wins>3
     a.reload()
     a.wait_for_selector('#hud')
-    assert prod._one('select wins from players')['wins']==wins
+    assert wins_of_first()==wins
     press(a,'farm')
     expect(a.locator('#turn')).to_contain_text('Пауза')
     a.close()
@@ -80,10 +83,10 @@ def inspect(browser):
     a=new(session)
     a.goto(base)
     expect(a.locator('#turn')).to_contain_text('Пауза')
-    assert prod._one('select wins from players')['wins']==wins
+    assert wins_of_first()==wins
     print('Close, re-entry, no duplicate, no paused awards OK')
     press(a,'odds')
-    expect(a.locator('dialog')).to_contain_text('99,52%')
+    expect(a.locator('dialog')).to_contain_text('91,64%')
     press(a,'zones')
     press(a,'zone:2')
     expect(a.locator('.toolbar')).to_contain_text('Глухая чаща')
@@ -107,9 +110,16 @@ def inspect(browser):
     clock[0]+=6
     a.reload()
     a.wait_for_selector('#actors')
+    # The guaranteed starter item is for salvage. Buy a specific rare
+    # weapon from the Keeper to exercise upgrades and a player resale.
+    press(a,'tab:market')
+    blade=demo._one('SELECT l.id,l.item FROM lots l JOIN items i ON i.id=l.item WHERE i.variant=0')
+    press(a,'lot:'+str(blade['id']))
+    a.locator('dialog [data-click^="buy:"]').click()
+    expect(a.locator('dialog')).to_be_hidden()
     press(a,'tab:bag')
     a.wait_for_selector('.itemRow')
-    first=a.locator('.itemRow').first
+    first=a.locator('[data-click="item:'+str(blade['item'])+'"]')
     first.click()
     a.locator('dialog [data-click^="equip:"]').click()
     expect(a.locator('.equipment b')).to_have_count(1)
@@ -120,19 +130,29 @@ def inspect(browser):
     a.locator('dialog [data-click^="unequip:"]').click()
     first.click()
     a.locator('dialog [data-click^="sell:"]').click()
+    expect(a.locator('form#sell [name=price]')).to_have_value('60000')
     a.click('form#sell button')
     a.wait_for_selector('dialog',state='hidden')
+    sale=demo._one('SELECT id FROM lots WHERE item=?',blade['item'])
     press(b,'tab:market')
-    b.wait_for_selector('.itemRow')
-    b.locator('.itemRow').first.click()
+    b.locator('[data-click="lot:'+str(sale['id'])+'"]').click()
     assert 'Рысь' not in b.locator('dialog').inner_text()
     b.locator('dialog [data-click^="buy:"]').click()
     expect(b.locator('dialog')).to_be_hidden()
-    press(b,'tab:bag')
-    expect(b.locator('.itemRow')).to_contain_text(['+1'])
+    for pg, balance in ((a, '0.005 tZEC'), (b, '0.0044 tZEC')):
+        pg.reload()
+        pg.wait_for_selector('#hud')
+        press(pg,'tab:market')
+        expect(pg.locator('[data-click="wallet"]')).to_contain_text(balance)
+        expect(pg.locator('[data-click="lot:'+str(sale['id'])+'"]')).to_have_count(0)
+        press(pg,'tab:bag')
+    expect(first).to_have_count(0)
+    expect(b.locator('[data-click="item:'+str(blade['item'])+'"]')).to_contain_text('+1')
+
     press(b,'tab:cup')
-    press(b,'rank:spent')
-    expect(b.locator('.rank').first).to_contain_text('Метель')
+    if b.locator('[data-click="rank:opened"]').count():
+        press(b,'rank:opened')
+    expect(b.locator('.rank.me')).to_contain_text('Метель')
     print('Browser equip, upgrade, sell, buy and ranking OK')
     press(a,'tab:battle')
     press(a,'party')
