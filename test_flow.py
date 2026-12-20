@@ -69,6 +69,11 @@ class Flow(unittest.TestCase):
         state = req(a)
         self.assertGreaterEqual(len(state['items']),3)
         self.assertEqual(len(state['feed']),3)
+        # The starter zone only drops the two salvage tiers. Make
+        # tradeable fixtures without giving the seller a wallet balance.
+        with g._transaction():
+            g.db.execute("UPDATE items SET rarity=2 WHERE owner=?", (state['me']['id'],))
+        state = req(a)
         b,c = [req(act='login',name=n)['token'] for n in ('Странник','Охотник')]
         def pay(person, tx, lot='', value=.001):
             key = req(person)['wallet']['memo']+lot
@@ -107,25 +112,25 @@ class Flow(unittest.TestCase):
         winner = [b,c]['error' in results[0]]
         self.assertEqual(req(winner)['me']['zats'],100000-p)
         self.assertEqual(req(a)['me']['zats'],p)
-        self.assertFalse(req(a)['market'])
+        self.assertTrue(all(l['shop'] for l in req(a)['market']))
         self.assertEqual(req(winner)['items'][0]['id'],i)
-        self.assertEqual(req(a)['ranks']['spent'][0]['value'],p)
+        self.assertEqual(set(req(a)['ranks']), {'seconds', 'opened', 'power'})
         self.assertFalse(any('Лесник' in m['text'] for m in req(winner)['log'] if m['kind']=='market'))
         self.assertFalse(any(req(winner)['me']['name'] in m['text'] for m in req(a)['log'] if m['kind']=='market'))
         i = state['items'][0]['id']
-        lot = req(a,'sell',item=i,price=25000)['market'][0]['id']
+        lot = req(a,'sell',item=i,price=75000)['market'][0]['id']
         pay(b,'f','/'+str(lot),.00001)
         w.sync(g)
         self.assertEqual(req(b)['market'][0]['id'],lot)
-        pay(b,'a','/'+str(lot),.00025)
+        pay(b,'a','/'+str(lot),.00075)
         w.sync(g)
         w.sync(g)
-        self.assertEqual(req(a)['me']['zats'],p+25000)
+        self.assertEqual(req(a)['me']['zats'],p+75000)
         self.assertTrue(any(it['id']==i for it in req(b)['items']))
-        pay(c,'d','/'+str(lot),.00025)
+        pay(c,'d','/'+str(lot),.00075)
         before = req(c)['me']['zats']
         w.sync(g)
-        self.assertEqual(req(c)['me']['zats'],before+25000)
+        self.assertEqual(req(c)['me']['zats'],before+75000)
         code = req(a,'create')['party']['code']
         for token in (b,c): req(token,'join',code=code)
         clock[0] += 5

@@ -1,4 +1,4 @@
-"""Read-only Zallet adapter for a dedicated Zcash testnet receiving wallet.
+"""Read-only zecd and Zallet adapters for a dedicated Zcash testnet receiving wallet.
 
 Payments are detected from the wallet, never from browser-supplied txids.
 The server ledger is custodial and closed-loop; no private keys or payouts.
@@ -38,10 +38,14 @@ def info(game, pid):
     else:
         memo = row['memo']
     return dict(mode="testnet", online=time.monotonic()-adapter.last < 45,
-                address=adapter.address, memo=memo, confirmations=DEPTH)
+                address=adapter.address, memo=memo, confirmations=DEPTH,
+                # Seen on the network but not credited yet: [{amount, lot, confirmations}]
+                incoming=getattr(adapter, 'incoming', {}).get(memo, []))
 
 
 class Zallet:
+    every = 12
+
     def __init__(self, url, address, auth=''):
         u = urlsplit(url)
         if u.scheme != "http" or u.hostname not in ('127.0.0.1','localhost','::1') or u.username:
@@ -60,7 +64,7 @@ class Zallet:
         with opener.open(req, timeout=8) as result:
             data = json.load(result, parse_float=Decimal)
         if data.get('error') or data.get('result') is None:
-            raise ValueError("Zallet RPC unavailable")
+            raise ValueError("Wallet RPC unavailable")
         return data['result']
 
     def read(self):
@@ -109,7 +113,8 @@ class Zallet:
         if m:
             return tx.lower(), n['pool'], i, int(amount), m[1], int(m[2] or 0)
 
-    def apply(self, game, tx, pool, i, amount, memo, lot):
+    @staticmethod
+    def apply(game, tx, pool, i, amount, memo, lot):
         with game._transaction() as now:
             row = game._one("SELECT pid FROM inbox WHERE memo=?", memo)
             if not row:
@@ -128,15 +133,81 @@ class Zallet:
                 else:
                     game._event(pid,now,'market','Лот недоступен или сумма отличается. Платёж зачислен на баланс.')
 
+
+class Zecd(Zallet):
+    """The same ledger over zecd, which follows the testnet without a full node.
+
+    A wallet made with `zecd init --ufvk` is enough: it can see payments and cannot spend.
+    """
+    every, page = 5, 200
+
+    def __init__(self, url, address, auth='', cookie=''):
+        super().__init__(url, address, auth)
+        # zecd writes a new cookie at every start, so the file is read again for each call.
+        self.cookie, self.receivers, self.credited, self.incoming = cookie, {}, set(), {}
+
+    def rpc(self, method, params):
+        if self.cookie:
+            with open(self.cookie, encoding='ascii') as f:
+                self.auth = f.read().strip()
+        return super().rpc(method, params)
+
+    def read(self):
+        chain = self.rpc('getblockchaininfo', [])
+        if chain.get('chain') != 'test' or not chain['blocks'] or chain['headers'] - chain['blocks'] > 2:
+            raise ValueError('Expected a synced Zcash testnet wallet')
+        entries, skip = [], 0
+        while True:
+            page = self.rpc('z_listtransactions', [self.page, skip])
+            entries += page
+            skip += self.page
+            if len(page) < self.page or all(self.key(e) in self.credited for e in page):
+                return entries
+
+    @staticmethod
+    def key(entry):
+        return entry.get('txid'), entry.get('pool'), entry.get('outindex')
+
+    def sync(self, game):
+        incoming = {}
+        for entry in self.read():
+            try:
+                note = dict(txid=entry['txid'], pool=entry['pool'], outindex=entry['outindex'],
+                            address=entry['address'], valueZat=entry['amountZat'], memo=entry['memo'],
+                            walletInternal=entry['category'] != 'receive' or bool(entry['change']))
+                parsed = self.parse({**note, 'confirmations': DEPTH})
+                depth = entry['confirmations'] if entry['status'] == 'mined' else 0
+                if not parsed or entry['status'] not in ('mined', 'waiting') or type(depth) is not int:
+                    continue
+            except (KeyError, TypeError, ValueError, AttributeError, InvalidOperation):
+                continue
+            if depth >= DEPTH:
+                self.apply(game, *parsed)
+                self.credited.add(self.key(entry))
+            else:
+                _, _, _, amount, memo, lot = parsed
+                incoming.setdefault(memo, []).append(dict(amount=amount, lot=lot, confirmations=depth))
+        self.incoming, self.last = incoming, time.monotonic()
+
+
+def choose():
+    """The adapter described by the environment, or None."""
+    env = os.environ.get
+    if env('ZECD_RPC') or env('ZECD_ADDRESS'):
+        if not (env('ZECD_RPC') and env('ZECD_ADDRESS')):
+            raise ValueError('Set both ZECD_RPC and ZECD_ADDRESS')
+        return Zecd(env('ZECD_RPC'), env('ZECD_ADDRESS'), env('ZECD_AUTH', ''), env('ZECD_COOKIE', ''))
+    if env('ZALLET_RPC') or env('ZALLET_ADDRESS'):
+        if not (env('ZALLET_RPC') and env('ZALLET_ADDRESS')):
+            raise ValueError('Set both ZALLET_RPC and ZALLET_ADDRESS')
+        return Zallet(env('ZALLET_RPC'), env('ZALLET_ADDRESS'), env('ZALLET_AUTH', ''))
+
+
 def start(game):
-    url = os.environ.get('ZALLET_RPC')
-    address = os.environ.get('ZALLET_ADDRESS')
     stop = threading.Event()
-    if not url and not address:
+    adapter = choose()
+    if not adapter:
         return stop.set
-    if not url or not address:
-        raise ValueError('Set both ZALLET_RPC and ZALLET_ADDRESS')
-    adapter = Zallet(url, address, os.environ.get("ZALLET_AUTH", ""))
     adapter.attach(game)
     def loop():
         while not stop.is_set():
@@ -144,8 +215,8 @@ def start(game):
                 adapter.sync(game)
             except Exception as exc:
                 adapter.last = float('-inf')
-                print('Zallet sync failed:', type(exc).__name__, flush=True)
-            stop.wait(12)
+                print('Wallet sync failed:', type(exc).__name__, flush=True)
+            stop.wait(adapter.every)
     t = threading.Thread(target=loop,daemon=True)
     t.start()
     def finish():

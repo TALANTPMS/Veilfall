@@ -26,7 +26,7 @@ nav .current:after{content:'';position:absolute;height:3px;background:var(--gold
 .actor>img,.figure,.base,.figure>svg{display:block;width:100%}.figure{position:relative}.figure>svg,.buckler,.companion{position:absolute;inset:0;width:100%;height:100%;overflow:visible}.buckler{width:42%;height:auto;left:65%;top:25%}.companion{width:55%;height:auto;top:auto;right:auto;left:-46%;bottom:0}.hawk{bottom:64%;animation:fly 3s infinite ease-in-out}.aura,.shine{animation:shimmer 2s infinite alternate}.aura{filter:drop-shadow(0 0 8px #4acfff)}.ward{position:absolute;inset:-4%;border-radius:48%;border:2px solid #bdfaff;box-shadow:inset 0 0 25px #4deaffab,0 0 10px #44deff}
 @keyframes fly{50%{transform:translateY(-12%)}}@keyframes shimmer{to{filter:brightness(1.4) drop-shadow(0 0 6px currentColor)}}.motes i{background:#fff8af;box-shadow:0 0 7px 2px #ffce4c;position:absolute;width:3px;height:3px;animation:drift 7s linear infinite}@keyframes drift{0%,100%{opacity:0}40%{opacity:.92}to{transform:translate(42px,-85px)}}
 .fallen>img,.fallen>.figure{opacity:.48;filter:saturate(.5)}.tag{position:absolute;bottom:106%;white-space:nowrap;text-align:center;background:#0c0d14d4;left:50%;transform:translateX(-50%);padding:3px 7px;border-radius:5px;font-size:12px;max-width:140%;overflow:hidden;text-overflow:ellipsis}.turn .tag{color:var(--gold)}
-.fx{pointer-events:none;position:absolute;inset:0}.fx strong{position:absolute;bottom:95%;left:50%;transform:translateX(-50%);font:700 clamp(27px,4cqw,58px) Os;color:#fff4c1;paint-order:stroke fill;-webkit-text-stroke:.12em #281712;text-shadow:0 4px #361b10;animation:rise 1.65s both}.fx i{background:#ffec8e;box-shadow:0 0 5px #ffa820;position:absolute;top:50%;left:50%;width:7px;height:5px;opacity:0}
+.fx{pointer-events:none;position:absolute;inset:0}.fx strong{position:absolute;bottom:95%;left:50%;transform:translateX(-50%);font:700 clamp(27px,4cqw,58px) Os;color:#fff4c1;paint-order:stroke fill;-webkit-text-stroke:.12em #281712;text-shadow:0 4px #361b10;animation:rise 1.65s var(--impact-delay,0ms) both}.fx i{background:#ffec8e;box-shadow:0 0 5px #ffa820;position:absolute;top:50%;left:50%;width:7px;height:5px;opacity:0}
 @keyframes rise{0%,11%{opacity:0;transform:translate(-50%,80%) scale(.5)}20%{opacity:1;transform:translate(-50%,0) scale(1.23)}30%,78%{opacity:1;transform:translate(-50%,-10%)}100%{opacity:0;transform:translate(-50%,-40%)}}
 #turn,#meta,.scene>.icon,#hud,.opening{position:absolute;z-index:6}#meta,.scene>.icon,#turn{top:18px}#turn{left:50%;transform:translateX(-50%)}.turnBox,.scene>.icon,#meta{background:#101218dc;border:1px solid #ffffff36;border-radius:9px;color:white;backdrop-filter:blur(8px)}.turnBox{height:41px;padding:0 15px;gap:9px;position:relative;overflow:hidden;white-space:nowrap}.turnBox span{font-size:13px;color:var(--gold);font-weight:700;min-width:33px;text-align:center}#timer{position:absolute;left:0;bottom:0;height:3px;background:var(--gold)}#meta{left:19px;display:flex;padding:9px 13px;gap:10px;font-size:12px;font-weight:700}#meta span+span{border-left:1px solid #ffffff55;padding-left:10px;color:#d4d6db}.scene>.icon{right:19px}.scene>.icon:hover{background:#131416!important}
 #hud{bottom:4.7%;left:2.4%;right:2.4%;justify-content:space-between}.team{width:42%;display:flex;gap:2%}.health{width:100%;min-width:0;gap:13px;--hp:#52dc94}.health.foe,.foe .name{flex-direction:row-reverse;--hp:#ff6966}.face{width:14%;aspect-ratio:1;background:linear-gradient(150deg,#495657,#1e283c);border:2px solid #afb3c5;border-radius:12px;overflow:hidden;flex:none;position:relative;box-shadow:0 2px 5px #0007}.face>.figure{width:246%;position:absolute;left:-80%;top:-6%}.face>img{width:100%;height:100%;object-fit:contain}.now .face{border-color:#ffcd54;box-shadow:0 0 9px #ffc62750}
@@ -110,3 +110,31 @@ body{font-size:13px}.wrap{width:94%}.start{margin-top:17px}nav{gap:0}nav button{
 .actor:has(.enemyMark)>.tag{bottom:calc(100% + 15px)}
 .team.n3 .foeLevel{display:none}
 }
+/* Timed with the existing attack lunge and impact, without moving the HUD. */
+.attackTrace{position:absolute;inset:8% 0 12%;pointer-events:none;z-index:2;transform:scaleX(var(--strike-dir,1));--strike-glow:#ffe39c}
+.attackTrace::before,.attackTrace::after{content:'';position:absolute;opacity:0}
+.attackTrace::before{width:89%;height:14%;top:52%;left:4%;background:linear-gradient(90deg,transparent 3%,var(--strike-glow) 52%,#fff9d9 83%,transparent);clip-path:polygon(0 57%,96% 0,100% 40%,91% 69%,16% 100%);filter:drop-shadow(0 0 4px var(--strike-glow));animation:attackSlash .31s ease-out var(--impact-delay,.19s) both}
+.attackTrace::after{width:38%;aspect-ratio:1;top:32%;left:29%;border-radius:50%;border:2px solid var(--strike-glow);box-shadow:0 0 7px var(--strike-glow);animation:attackImpact .36s ease-out var(--impact-delay,.21s) both}
+.attackTrace.guarded{--strike-glow:#a0eaff}
+.attackTrace.guarded::before{display:none}
+@keyframes attackSlash{0%{opacity:0;transform:translateX(-24%) rotate(-28deg) scaleX(.35)}22%{opacity:1;transform:translateX(0) rotate(-28deg) scaleX(1.1)}100%{opacity:0;transform:translateX(24%) rotate(-28deg) scaleX(1.3)}}
+@keyframes attackImpact{0%{opacity:0;transform:scale(.35)}20%{opacity:.9}100%{opacity:0;transform:scale(1.45)}}
+.reduce .attackTrace{display:none}
+@media(prefers-reduced-motion:reduce){.attackTrace{display:none}}
+
+/* Common equipment uses the approved Veilfall 4x4 pixel atlas. */
+.gearSprite{display:block;flex:none;width:100%;height:100%;background:var(--gear-image) no-repeat var(--gear-x,0%) var(--gear-y,0%);background-size:400% 400%;image-rendering:pixelated}
+.itemIcon .gearSprite{width:100%;height:100%}.slotIcon .gearSprite{width:24px;height:24px}
+@media(max-width:460px){.slotIcon .gearSprite{width:17px;height:17px}}
+
+.foeLevel.wounded{color:#ffaea3;text-align:left;font-weight:700}
+
+/* Sword trails are drawn on the moving blade; the impact particles stay on the target. */
+.bladeSweep{pointer-events:none;animation:bladeSweepFade .22s ease-out forwards;filter:drop-shadow(0 0 5px #87d2ff)}
+@keyframes bladeSweepFade{0%{opacity:.93}100%{opacity:0}}
+.bladeSparks{position:absolute;top:53%;width:0;height:0;z-index:4;pointer-events:none;--spark:#ffe0a0}
+.bladeSparks.guarded{--spark:#80d9ff}
+.bladeSparks i{position:absolute;width:7px;height:2px;background:var(--spark);border-radius:2px;opacity:0;box-shadow:0 0 4px var(--spark);animation:bladeSpark .20s ease-out var(--impact-delay) both}
+@keyframes bladeSpark{0%{transform:translate(0,0) rotate(var(--rot));opacity:1}100%{transform:translate(var(--spark-x),var(--spark-y)) rotate(var(--rot));opacity:0}}
+.reduce .bladeSweep,.reduce .bladeSparks{display:none}
+@media(prefers-reduced-motion:reduce){.bladeSweep,.bladeSparks{display:none}}
