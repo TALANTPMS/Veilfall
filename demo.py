@@ -27,13 +27,18 @@ class TestGame(server.Game):
         state['wallet']={'mode':'demo','online':False}
         return state
 
+def make_game(showcase=False):
+    if showcase:
+        return TestGame(':memory:',rng=ScriptedRolls())
+    return server.Game(':memory:')
+
 if __name__=='__main__':
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument('--host',default='127.0.0.1')
     cli.add_argument('--port',type=int,default=8081)
     cli.add_argument('--showcase', action='store_true', help='opt-in scripted drops and unlocked zones')
     args=cli.parse_args()
-    game=TestGame(':memory:',rng=ScriptedRolls()) if args.showcase else server.Game(':memory:')
+    game=make_game(args.showcase)
     with server.make_server(args.host,args.port,game) as http:
         done=threading.Event()
         def play():

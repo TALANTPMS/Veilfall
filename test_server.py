@@ -1,5 +1,6 @@
 """Tests run in temporary databases. No wallet, RPC or production database is used."""
 import json
+import random
 import tempfile
 import threading
 import unittest
@@ -8,8 +9,10 @@ from pathlib import Path
 
 if __package__:
     from . import server as srv
+    from . import demo
 else:
     import server as srv
+    import demo
 
 
 class Clock:
@@ -156,18 +159,31 @@ class EngineTests(unittest.TestCase):
             reference.state(other_token)
         self.assertEqual(self.state(), reference.state(other_token))
 
+    def test_preview_starts_unboosted(self):
+        game = demo.make_game()
+        try:
+            self.assertIsInstance(game.rng, random.SystemRandom)
+            state = game.login("Новый герой")["state"]
+            me, zone, hero = state["me"], state["zones"][0], state["battle"]["heroes"][0]
+            self.assertEqual((me["level"], me["coins"], me["zats"], hero["maxHp"]), (1, 0, 0, 54))
+            self.assertEqual(state["items"], [])
+            self.assertEqual(state["wallet"]["mode"], "offline")
+            self.assertEqual((zone["chances"][:2], zone["empty"]), ([.30, .08], 99.62))
+        finally:
+            game.close()
+
     def test_drops_boundaries_and_pets(self):
         def sample(zone, rarity, variant):
             self.game.rng = Draws(rarity, variant)
             with self.game._transaction() as now:
                 p = self.game._auth(self.token)
                 self.game._drop(p, zone, now)
-        sample(1, 0.0048, 0.999)
+        sample(1, 0.0038, 0.999)
         self.assertFalse(self.state()["items"])
-        sample(1, 0.004, 0.999)
+        sample(1, 0.003, 0.999)
         item = self.state()["items"][0]
         self.assertEqual((item["kind"], item["rarity"]), ("decor", 1))
-        sample(1, 0.003999, 0)
+        sample(1, 0.002999, 0)
         self.assertEqual(0, self.state()["items"][0]["rarity"])
         sample(3, 0.007, 0.995)
         sample(3, 0.007, 0.999)
@@ -183,15 +199,13 @@ class EngineTests(unittest.TestCase):
             self.assertAlmostEqual(zone["petChance"],
                                    sum(zone["chances"]) * (0.005 if zone["id"] > 2 else 0))
 
-    def test_progress_without_items(self):
+    def test_progress_to_final_zone_without_items(self):
         with self.assertRaises(srv.GameError):
             self.action("zone", zone=2)
-        for zone in range(1, len(srv.ZONES) + 1):
+        for zone in range(1, len(srv.ZONES)):
             current = self.action("zone", zone=zone)
             if zone == 10:
                 self.assertEqual(current["battle"]["enemies"][0]["type"], "dragon")
-            if zone == 15:
-                self.assertEqual(current["battle"]["enemies"][0]["type"], "veilwyrm")
             wins = current["me"]["wins"]
             for _ in range(40):
                 self.clock.turns(40)
@@ -202,6 +216,50 @@ class EngineTests(unittest.TestCase):
             self.assertGreater(current["me"]["wins"], wins)
         self.assertTrue(current["me"]["losses"])
         self.assertFalse(current["items"])
+
+    def test_common_budget_and_finale_streaks(self):
+        def build(level, gear):
+            result = srv.stats({"level": level}, [
+                srv.catalog(dict(id=i, variant=i, rarity=tier, upgrade=plus, equipped=True))
+                for i, (tier, plus) in gear.items()
+            ])
+            return dict(result, id=1, name="Охотник")
+        full = (0, 1, *range(3, 15))
+        common = {i: (0, 0) for i in full}
+        common_max = {i: (0, 10) for i in full}
+        mix = {i: (2 if i in (0, 1, 6, 12) else 0, 0) for i in full}
+        early_mix = {0: (1, 0), 1: (0, 0), 4: (0, 0), 6: (1, 0), 8: (0, 0),
+                     10: (0, 0), 11: (0, 0), 12: (1, 0)}
+        fields = ("attack", "armor", "maxHp")
+        self.assertEqual(tuple(build(1, common)[k] for k in fields), (20, 7, 95))
+        self.assertEqual(tuple(build(1, common_max)[k] for k in fields), (28, 12, 136))
+        def streak(zone, player):
+            rounds = []
+            for n in range(1, 41):
+                battle = srv.new_battle([player], zone, n)
+                turns = 0
+                while battle["outcome"] is None:
+                    turns += 1
+                    srv.combat_step(battle, [player], turns)
+                rounds.append((battle["outcome"], turns))
+            return rounds
+        starter = streak(1, build(1, {}))
+        sword = streak(1, build(1, {0: (0, 0)}))
+        self.assertTrue(all(outcome == "win" for outcome, _ in starter + sword))
+        self.assertLess(sum(n for _, n in sword), sum(n for _, n in starter))
+        self.assertTrue(all(res == "win" for res, _ in streak(9, build(9, early_mix))))
+        for gear, wins in (({}, 0), (common, 30), (common_max, 30), (mix, 40)):
+            self.assertEqual(sum(outcome == "win" for outcome, _ in streak(15, build(15, gear))), wins)
+
+    def test_enemy_threat_responds_to_stats_without_mutating_party_battle(self):
+        before = self.state()
+        e = before["battle"]["enemies"][0]
+        self.assertEqual((e["type"], e["level"]), ("slug", 1))
+        self.assertEqual(before["enemyThreats"][e["id"]], srv.enemy_threat(e, before["me"]))
+        base = dict(attack=10, armor=0, maxHp=20, skills=[])
+        strong = dict(base, attack=100, armor=50, maxHp=100)
+        self.assertEqual(srv.enemy_threat({"attack": 20, "maxHp": 100}, base), "danger")
+        self.assertEqual(srv.enemy_threat({"attack": 20, "maxHp": 100}, strong), "low")
 
     def test_all_slots_and_appearance(self):
         for variant, _ in enumerate(srv.EQUIPMENT):
@@ -245,7 +303,7 @@ class EngineTests(unittest.TestCase):
         self.action("unequip", item=weapon)
         before = self.state()["me"]["attack"]
         after = self.action("equip", item=enchant)["me"]
-        self.assertEqual(after["attack"], before + 3)
+        self.assertEqual(after["attack"], before + 1)
         self.assertFalse(after["skills"])
         self.clock.turns(3)
         self.assertEqual(len(self.state()["battle"]["last"]["hits"]), 1)
@@ -258,7 +316,7 @@ class EngineTests(unittest.TestCase):
         self.action("equip", item=weapon)
         upgraded = self.action("upgrade", item=weapon, cost=0)
         self.assertEqual(upgraded["me"]["coins"], 2)
-        self.assertEqual(upgraded["me"]["attack"], 22)
+        self.assertEqual(upgraded["me"]["attack"], 17)
         self.assertEqual(upgraded["items"][0]["upgrade"], 1)
         self.assertEqual(upgraded["items"][0]["cost"], 40)
         with self.assertRaises(srv.GameError):

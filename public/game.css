@@ -93,3 +93,20 @@ body{font-size:13px}.wrap{width:94%}.start{margin-top:17px}nav{gap:0}nav button{
 .zoneChoice>b,.zoneChoice .link>b{text-align:left;overflow-wrap:anywhere}
 .zoneChoice b small{display:block;color:var(--dim);font-size:10px;margin-top:2px}
 .zoneChoice>.link:last-child{flex-shrink:0}
+
+/* The gold/stone pixel UI marks opponents by text as well as color. */
+.enemyMark{position:absolute;max-width:150%;width:max-content;bottom:calc(100% + 2px);left:50%;transform:translateX(-50%);padding:2px 5px;border:1px solid currentColor;border-radius:4px;background:#101319ee;font:700 clamp(8px,1.1cqw,12px) Man,sans-serif;white-space:nowrap;line-height:1.15;text-shadow:0 1px #050608}
+.enemyMark>span{font-variant-numeric:tabular-nums}
+.threat-low{color:#99e5ac}
+.threat-even{color:#ffdb86}
+.threat-danger{color:#ff9e96}
+.actor:has(.enemyMark)>.tag{bottom:calc(100% + 18px)}
+.foeLevel{display:block;color:#eee0b9;text-align:right;font-size:clamp(8px,1cqw,12px);line-height:1.15;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.foeLevel[hidden]{display:none}
+@media(max-width:610px){
+.enemyMark{font-size:8px;padding:2px 3px}
+.actor.n3 .enemyMark>span,.actor.n3 .enemyMark{display:block}
+.actor.n3 .enemyMark{text-align:center;font-size:7.5px}
+.actor:has(.enemyMark)>.tag{bottom:calc(100% + 15px)}
+.team.n3 .foeLevel{display:none}
+}

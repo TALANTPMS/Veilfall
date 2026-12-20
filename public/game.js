@@ -94,16 +94,19 @@ function draw(){
  if(!S)return;
  if(screen==='battle')battle();else if(screen==='bag')bag();else if(screen==='market')shop();else ratings();
 }
+const foeThreat=h=>S.enemyThreats?.[h.id]||'unknown';
+const enemyThreat=h=>({low:'Низкая',even:'Равный',danger:'Опасный'})[foeThreat(h)]||'Неизвестно';
+const enemyMark=h=>`Ур. ${h.level} · ${enemyThreat(h)}`;
 function combatant(h,i,group){
  const enemy=!!h.type,n=group.length,m=enemy?null:partyMember(h.id),x=n===1?28:n===2?[34,16][i]:[40,25,10][i];
- const name=n===1?'':`<small class="tag">${h.name}</small>`;
+ const name=n===1&&!enemy?'':`<small class="tag">${h.name}</small>`;
  return `<div id="${h.id}" class="actor ${h.type||'human'} n${n} ${!h.hp?'fallen':''} ${h.id===S.battle.turn?'turn':''}" style="left:${enemy?100-x:x}%;--player:${i};z-index:${4-i}">
- ${name}${enemy?`<img src="${h.type}.webp" alt="${h.name}">`:figure(m.gear)}${h.shield?'<div class="ward"></div>':''}</div>`
+ ${name}${enemy?`<img src="${h.type}.webp" alt="${h.name}">`:figure(m.gear)}${enemy?`<small class="enemyMark threat-${foeThreat(h)}" title="${h.name} · ${enemyMark(h)}" aria-label="${h.name} · ${enemyMark(h)}"><span>Ур. ${h.level}</span> ${enemyThreat(h)}</small>`:''}${h.shield?'<div class="ward"></div>':''}</div>`
 }
 function health(h){
  const hero=!h.type,m=hero?partyMember(h.id):null;
  return `<div class="health ${hero?'ally':'foe'} ${S.battle.turn===h.id?'now':''}"><div class="face">${hero?figure(m.gear,true):`<img src="${h.type}.webp" alt="">`}</div>
- <div class="vital"><div class="name"><b>${h.name}</b>${h.shield?`<span>+${h.shield} щит</span>`:hero?`<span>Ур. ${m.level}</span>`:''}</div>
+ <div class="vital"><div class="name"><b>${h.name}</b>${h.shield?`<span>+${h.shield} щит</span>`:hero?`<span>Ур. ${m.level}</span>`:''}</div><small class="foeLevel" ${hero?'hidden':''}>${hero?'':enemyMark(h)}</small>
  <div class="hp"><i style="width:${100*h.hp/h.maxHp}%"></i><strong>${h.hp} / ${h.maxHp}</strong></div></div></div>`
 }
 function battle(){
