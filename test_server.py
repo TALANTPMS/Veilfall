@@ -447,6 +447,20 @@ class EngineTests(unittest.TestCase):
         self.action("unequip", item=dagger)
         self.assertFalse(self.state()["me"]["skills"])
 
+    def test_shield_carries_between_battles_and_only_replenishes_on_revive(self):
+        player = {"id": 1, "name": "Test hero", "maxHp": 63, "skills": ["shield"]}
+        first = srv.new_battle([player], 1)
+        self.assertEqual((0, 5), srv.npc_effects.take_hit(first["heroes"][0], 5))
+        second = srv.new_battle([player], 1, 2, srv.battle_vitals(first), revive_fallen=True)
+        hero = second["heroes"][0]
+        self.assertEqual(16, hero["shield"])
+        self.assertEqual((4, 16), srv.npc_effects.take_hit(hero, 20))
+        changed_zone = srv.new_battle([player], 2, carry=srv.battle_vitals(second))
+        self.assertEqual((59, 0), (changed_zone["heroes"][0]["hp"], changed_zone["heroes"][0]["shield"]))
+        srv.npc_effects.take_hit(hero, 100)
+        after_defeat = srv.new_battle([player], 1, 3, srv.battle_vitals(second), revive_fallen=True)
+        self.assertEqual((63, 21), (after_defeat["heroes"][0]["hp"], after_defeat["heroes"][0]["shield"]))
+
     def test_weapon_and_enchantment(self):
         with self.game._transaction():
             self.game.db.execute("UPDATE players SET level=3")
