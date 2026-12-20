@@ -84,6 +84,7 @@ function openScreen(k){
 function update(data){
  const old=S;S=data;deadline=performance.now()+S.battle.remaining;
  if(!old){openScreen('battle');return}
+ if(old.party.code!==S.party.code||old.battle.catchingUp)prior='';
  paintHeader();draw();
  if(old.me.maxZone<S.me.maxZone)toast('Открыта зона «'+S.zones[S.me.maxZone-1].name+'»');
  if(old.items.length<S.items.length&&!busy)toast('В рюкзаке новый предмет');
@@ -127,15 +128,34 @@ function battle(){
  tick();
  put('actors',b.heroes.map(combatant).join('')+b.enemies.map(combatant).join(''));
  put('hud',`<div class="team n${b.heroes.length}">${b.heroes.map(health).join('')}</div><div class="vs">VS</div><div class="team n${b.enemies.length}">${b.enemies.map(health).join('')}</div>`);
- const stamp=b.last?.at;
- if(stamp&&prior!==stamp&&prior!==''&&!b.catchingUp&&b.active)strike(b.last);
- prior=stamp||0;
+ latestAttack(b);
  put('filters',tabs({all:'Все',results:'Итоги'},journal,'journal'));
  let lines=journal==='all'?S.log:S.results;
  put('events',lines.map(l=>`<div class="ev ${l.kind}"><time>${new Date(l.at).toLocaleTimeString('ru-RU')}</time>${I(({win:'cup',loss:'skull',hit:'battle',info:'spark',drop:'gem',market:'market'})[l.kind]||'log',16)}<span>${l.text}</span></div>`).join('')||'<p>Здесь появится результат первого боя.</p>');
  put('summary',`<div class="cap">${heading('Прогресс героя','chart')}${btn('tab:bag','Профиль'+I('next',15),'link')}</div>
  <div class="xp"><div><b>Уровень ${m.level}</b><span>${m.xp} / ${m.nextXp} XP</span></div><div class="track"><i style="width:${100*m.xp/m.nextXp}%"></i></div></div>
  <div class="stats"><div>${stat('cup','Победы')}<strong>${fmt(m.wins)}</strong></div><div>${stat('skull','Поражения')}<strong>${fmt(m.losses)}</strong></div><div>${stat('clock','В бою')}<strong>${time(m.seconds)}</strong></div></div>`)
+}
+function latestAttack(b){
+ const last=b.last,stamp=last?.at||0,previous=prior;
+ prior=stamp;
+ // Animate a fresh turn, not historical turns on login, tab restore or catch-up.
+ if(!stamp||previous===''||stamp<=previous||document.hidden||b.catchingUp||!b.active||b.duration-b.remaining>1350)return;
+ strike(last);
+ if(reduced)return;
+ const source=$(last.actor);
+ if(!source)return;
+ for(const hit of last.hits){
+  const target=$(hit.target);
+  if(!target)continue;
+  const flash=document.createElement('span');
+  flash.className='attackTrace '+(hit.damage?'':'guarded');
+  flash.setAttribute('aria-hidden','true');
+  const dir=hit.target===last.actor?(source.classList.contains('human')?-1:1):Math.sign(target.offsetLeft-source.offsetLeft);
+  flash.style.setProperty('--strike-dir',dir||1);
+  target.append(flash);
+  setTimeout(()=>flash.remove(),700);
+ }
 }
 function tick(){
  if(!S||!$('timer'))return;

@@ -28,6 +28,7 @@ BATCH = 600
 RARITIES = ("Обычный", "Необычный", "Редкий", "Эпический",
             "Мифический", "Легендарный", "Ультра", "Нереальный")
 # One roll per player per victory. Integer weights per million, shared by UI and combat.
+# Zones 8–15 add only uncommon and rare gear; epic and higher odds are unchanged.
 ZONES = [
     ('Лесная опушка', ('slug',), (3000, 800, 0, 0, 0, 0, 0, 0)),
     ('Глухая чаща', ('hare', 'slug'), (5100, 1100, 0, 0, 0, 0, 0, 0)),
@@ -36,14 +37,14 @@ ZONES = [
     ('Горный тракт', ('bandit', 'boar'), (4900, 2050, 720, 180, 0, 0, 0, 0)),
     ('Медвежий утёс', ('bear', 'bandit'), (4400, 2200, 840, 300, 80, 0, 0, 0)),
     ('Замковые ворота', ('knight', 'bandit', 'bear'), (4000, 2400, 980, 380, 125, 35, 0, 0)),
-    ('Чёрная цитадель', ('knight', 'knight', 'bandit'), (3600, 2650, 1100, 490, 180, 65, 13, 0)),
-    ('Лавовый разлом', ('knight', 'bear', 'knight'), (3300, 2850, 1250, 590, 240, 90, 24, 0)),
-    ('Пасть вулкана', ('dragon',), (3000, 3000, 1480, 750, 320, 140, 45, 7)),
-    ('Ледяной перевал', ('frostwolf', 'frostwolf'), (2900, 3090, 1580, 820, 400, 175, 52, 8)),
-    ('Погребённый акведук', ('relicguard', 'relicguard'), (2760, 3090, 1670, 950, 470, 210, 61, 9)),
-    ('Топь блуждающих огней', ('bogbeast', 'frostwolf'), (2610, 3090, 1780, 1060, 545, 265, 73, 10)),
-    ('Лунная обсерватория', ('starwarden', 'relicguard'), (2460, 3070, 1860, 1190, 635, 325, 98, 12)),
-    ('Сердце Завесы', ('veilwyrm',), (2200, 3030, 1940, 1350, 750, 380, 135, 15)),
+    ('Чёрная цитадель', ('knight', 'knight', 'bandit'), (3600, 2871, 1281, 490, 180, 65, 13, 0)),
+    ('Лавовый разлом', ('knight', 'bear', 'knight'), (3300, 3485, 1771, 590, 240, 90, 24, 0)),
+    ('Пасть вулкана', ('dragon',), (3000, 4241, 2497, 750, 320, 140, 45, 7)),
+    ('Ледяной перевал', ('frostwolf', 'frostwolf'), (2900, 5826, 3819, 820, 400, 175, 52, 8)),
+    ('Погребённый акведук', ('relicguard', 'relicguard'), (2760, 7644, 5396, 950, 470, 210, 61, 9)),
+    ('Топь блуждающих огней', ('bogbeast', 'frostwolf'), (2610, 9726, 7211, 1060, 545, 265, 73, 10)),
+    ('Лунная обсерватория', ('starwarden', 'relicguard'), (2460, 11787, 8993, 1190, 635, 325, 98, 12)),
+    ('Сердце Завесы', ('veilwyrm',), (2200, 14140, 11030, 1350, 750, 380, 135, 15)),
 ]
 ARENAS = ("wood", "wood", "day", "day", "day", "night", "night", "night", "fire", "fire",
           "frost", "aqueduct", "mire", "observatory", "veil")
@@ -178,8 +179,11 @@ def stats(p, equipment):
     return s
 
 
+XP_PER_WIN = (1, 2, 3, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10)
+
+
 def next_xp(level):
-    return 3 * level * level
+    return 56 + 24 * level * level
 
 
 def new_battle(players, zone, number=1):
@@ -405,8 +409,9 @@ class Game:
         p["wins"] += 1
         coins = 4 + zone * 2
         p["coins"] += coins
-        p["xp"] += zone
-        text = f"Победа · {name} · +{coins} монет · +{zone} опыта"
+        xp = XP_PER_WIN[zone - 1]
+        p["xp"] += xp
+        text = f"Победа · {name} · +{coins} монет · +{xp} опыта"
         if p["xp"] >= next_xp(p["level"]):
             p["xp"] -= next_xp(p["level"])
             p["level"] += 1

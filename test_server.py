@@ -192,12 +192,31 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(pets[0]["rarity"], 2)
         self.assertEqual(pets[0]["base"], srv.COSTS[2] * 5)
         self.assertEqual(len(self.state()["feed"]), 4)
-        sample(10, 0.008738, 0)
+        last = sum(srv.ZONES[9][2])
+        sample(10, (last - 1) / 1_000_000, 0)
+        self.assertEqual(self.state()["items"][0]["rarity"], 7)
+        self.assertEqual(self.state()["zones"][-1]["empty"], 97)
+        self.assertEqual(self.state()["zones"][-1]["chances"][3:], [.135, .075, .038, .0135, .0015])
+        before = len(self.state()["items"])
+        sample(15, .03, 0)
+        self.assertEqual(len(self.state()["items"]), before)
+        sample(15, .029999, 0)
         self.assertEqual(self.state()["items"][0]["rarity"], 7)
         for zone in self.state()["zones"]:
             self.assertAlmostEqual(sum(zone["chances"]) + zone["empty"], 100)
             self.assertAlmostEqual(zone["petChance"],
                                    sum(zone["chances"]) * (0.005 if zone["id"] > 2 else 0))
+
+    def test_starter_cannot_unlock_second_zone_in_first_15_minutes(self):
+        self.clock.turns(375)
+        me = self.state()["me"]
+        self.assertEqual((me["level"], me["maxZone"], me["nextXp"]), (1, 1, 80))
+        self.assertEqual(me["xp"], me["wins"])
+        self.assertGreater(me["wins"], 0)
+        with self.assertRaises(srv.GameError):
+            self.action("zone", zone=2)
+        self.clock.turns(250)
+        self.assertGreaterEqual(self.state()["me"]["level"], 2)
 
     def test_progress_to_final_zone_without_items(self):
         with self.assertRaises(srv.GameError):
@@ -207,8 +226,8 @@ class EngineTests(unittest.TestCase):
             if zone == 10:
                 self.assertEqual(current["battle"]["enemies"][0]["type"], "dragon")
             wins = current["me"]["wins"]
-            for _ in range(40):
-                self.clock.turns(40)
+            for _ in range(750):
+                self.clock.turns(80)
                 current = self.state()
                 if current["me"]["level"] > zone:
                     break
@@ -293,7 +312,8 @@ class EngineTests(unittest.TestCase):
         self.assertFalse(self.state()["me"]["skills"])
 
     def test_weapon_and_enchantment(self):
-        self.clock.turns(90)
+        with self.game._transaction():
+            self.game.db.execute("UPDATE players SET level=3")
         weapon, enchant = self.give(0), self.give(12)
         self.action("zone", zone=3)
         self.action("equip", item=weapon)
