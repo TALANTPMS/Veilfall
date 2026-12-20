@@ -162,7 +162,7 @@
 Щит|Shield
 щит|shield
 100% урона первой цели и 70% остальным.|100% damage to the first target and 70% to the others.
-В начале боя поглощает до трети вашего максимального здоровья. Один заряд на бой.|Absorbs up to a third of your maximum health at the start of a fight. One charge per fight.
+Поглощает до трети максимального здоровья. Остаток щита переносится между боями, заряд возвращается после возрождения.|Absorbs up to one third of your maximum health. Remaining shield carries between fights, and recharges after a revive.
 После удара врага наносит в ответ 60% атаки, если герой выжил.|Strikes back with 60% of your attack after an enemy hit, if the hero survives.
 Закрыть|Close
 Сервер недоступен|The server is not available
