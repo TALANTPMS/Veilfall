@@ -490,17 +490,53 @@ function runAttackCels(source,aimed,target){
  return fighter?155:209;
 }
 
-let audioCtx;
-function soundOn(){
- if(!audioCtx)audioCtx=new AudioContext();
- audioCtx.resume()
+let audioCtx,sfxEpoch=0;
+const sfxVolumes={swing:.31,impact:.23,chest:.20,loot:.25,hit:.14,menu:.14,confirm:.19,defeat:.11};
+const sfxFile=name=>name==='hit'?'chest':name;
+const sfxBuffers=new Map(),sfxLoads=new Set(),voiceNodes=new Set(),sfxTimes=new Map();
+const sfxEnabled=()=>!!audioCtx&&sound&&!document.hidden;
+function trackSound(source,volume){
+ voiceNodes.add(source);
+ source.onended=()=>{voiceNodes.delete(source);source.disconnect();volume.disconnect()};
 }
-function chime(freq,dur,delay,gain=.05,end=freq,type='sine'){
- if(!audioCtx||!sound||document.hidden)return;
- const o=audioCtx.createOscillator(),v=audioCtx.createGain(),t=audioCtx.currentTime+delay;
- o.type=type;o.frequency.setValueAtTime(freq,t);o.frequency.exponentialRampToValueAtTime(end,t+dur);
- v.gain.setValueAtTime(0,t);v.gain.linearRampToValueAtTime(gain,t+.01);
- v.gain.exponentialRampToValueAtTime(.0001,t+dur);o.connect(v);v.connect(audioCtx.destination);o.start(t);o.stop(t+dur+.03)
+function stopSounds(){
+ sfxEpoch++;
+ sfxTimes.clear();
+ for(const source of voiceNodes){try{source.stop()}catch{}}
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopSounds()});
+function soundOn(){
+ const Audio=globalThis.AudioContext||globalThis.webkitAudioContext;
+ if(!Audio)return;
+ try{
+  if(!audioCtx)audioCtx=new Audio();
+  audioCtx.resume().catch(()=>{});
+  const loading=[];
+  for(const name of new Set(Object.keys(sfxVolumes).map(sfxFile))){
+   if(sfxLoads.has(name))continue;
+   sfxLoads.add(name);
+   loading.push(fetch('sfx/'+name+'.mp3').then(r=>{if(!r.ok)throw Error('Sound unavailable');return r.arrayBuffer()})
+    .then(bytes=>audioCtx.decodeAudioData(bytes))
+    .then(buffer=>sfxBuffers.set(name,buffer)).catch(()=>{}));
+  }
+  return Promise.all(loading)
+ }catch{}
+}
+function playSfx(name,delay=0){
+ if(!sfxEnabled()||!Object.hasOwn(sfxVolumes,name))return;
+ const epoch=sfxEpoch;
+ function play(){
+  if(epoch!==sfxEpoch||!sfxEnabled())return;
+  const t=audioCtx.currentTime,previous=sfxTimes.get(name);
+  if(previous!==undefined&&t-previous<.12)return;
+  sfxTimes.set(name,t);
+  const buffer=sfxBuffers.get(sfxFile(name));
+  if(!buffer)return;
+  const source=audioCtx.createBufferSource(),volume=audioCtx.createGain();
+  source.buffer=buffer;volume.gain.value=sfxVolumes[name];
+  source.connect(volume);volume.connect(audioCtx.destination);trackSound(source,volume);source.start()
+ }
+ if(delay>0)setTimeout(play,delay);else play()
 }
 function strike(last){
  if(!last)return;
@@ -509,7 +545,7 @@ function strike(last){
  const aimed=first.offsetLeft-source.offsetLeft;
  const sword=swordHero(source);
  const impact=reduced?0:runAttackCels(source,aimed,first)||209;
- if(!reduced)chime(540,.17,Math.max(0,impact/1000-.13),.024,135,'triangle');
+ if(sword)playSfx('swing',Math.max(0,impact-125));
  for(const h of last.hits){
   const target=document.getElementById(h.target); if(!target)continue;
   const fx=document.createElement('div');fx.className='fx';if(impact)fx.style.setProperty('--impact-delay',impact+'ms');fx.innerHTML='<strong>'+(h.damage?'−'+h.damage:'Блок')+'</strong>';
@@ -524,7 +560,8 @@ function strike(last){
   }
   target.append(fx);setTimeout(()=>fx.remove(),1750+impact)
  }
- chime(170,.22,impact/1000,.11,40,'triangle');chime(875,.09,impact/1000,.024,80,'square');
- if(last.kind==='win')[392,494,587,784].forEach((f,i)=>chime(f,.52,impact/1000+.15+i*.105,.035))
+ if(sword||last.hits.some(h=>!h.damage))playSfx('impact',impact);
+ else playSfx('hit',impact);
+ if(last.kind==='loss')playSfx('defeat',impact+230);
  return impact;
 }

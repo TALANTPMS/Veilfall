@@ -49,7 +49,7 @@ async function poll(){
 }
 async function act(action,fields={},message=''){
  if(busy)return;busy=true;rev++;
- try{const v=await request('action',{action,...fields});modal.close();update(v);if(message)toast(message);return true}
+ try{const v=await request('action',{action,...fields});modal.close();update(v);if(message)toast(message);if(['equip','unequip','upgrade','buy','sell','salvage'].includes(action))playSfx('confirm');return v}
  catch(e){fail(e);return false}
  finally{busy=false}
 }
@@ -68,7 +68,7 @@ function paintHeader(){
  put('tools',`${S?`<span class="funds" title="Монеты для улучшений">${coin}${fmt(S.me.coins)}</span>`:''}${iconBtn('sound',sound?'sound':'mute',sound?'Выключить звук':'Включить звук')}${iconBtn('settings','settings','Настройки')}`);
  put('feedLabel',I('radio',17)+'<b>Добыча</b>');
  put('signal',S?'<i></i>В сети':'');
- if(!S?.feed.length)put('feed','<span class="emptyNews">Здесь появятся первые находки игроков сервера</span>');
+ if(!S?.feed.length)put('feed',`<span class="emptyNews">${S?'Здесь появятся первые находки игроков сервера':'Победи, дождись блока Zcash, открой сундук, проверь результат'}</span>`);
  else {
   let events=S.feed.slice(0,12).map(f=>`<span><b>${f.name}</b> добыл ${rarity(f)} <b style="color:${palette[f.rarity]}">${f.item}</b></span>`).join('');
   put('feed',`<div class="ticker" style="--speed:${Math.max(14,S.feed.length*5)}s">${events}${events}${events}</div>`)
@@ -80,7 +80,7 @@ function showAccess(first=false){
 }
 function welcome(){
  paintHeader();put('main',`<section class="start"><div class="scene wood"><div class="cast"><div class="actor human" style="left:28%">${figure()}</div><div class="actor slug" style="left:72%"><img src="slug.webp" alt="Слизень"></div></div><div class="opening"><small>Зона 01</small><h1>Лесная опушка</h1></div></div>
- <div class="join"><div><h2>Создай героя</h2><p>Автобой продолжится, даже когда ты закроешь игру.</p><p>После создания героя скопируй ключ входа и сохрани его отдельно.</p></div>
+ <div class="join"><div><h2>Создай героя</h2><p class="pitch">Добычу в каждом сундуке решает будущий блок Zcash Testnet, а не наш сервер. Проверить может любой.</p><p>Автобой продолжится, даже когда ты закроешь игру.</p><p>После создания героя скопируй ключ входа и сохрани его отдельно.</p></div>
  <form id="login"><input required minlength="2" maxlength="18" name="nick" placeholder="Имя героя" aria-label="Имя героя" autocomplete="off"><button class="gold">Начать бой ${I('next')}</button></form></div></section>
  <div class="restore">Уже играл на другом устройстве? ${btn('restore','Войти по ключу','link')}</div>`)
 }
@@ -208,7 +208,7 @@ function itemRow(it,lot){
 }
 function bag(){
  const m=S.me,items=S.items.filter(i=>!i.equipped&&(!slot||slot===i.slot));
- put('main',`<div class="toolbar"><h1>Инвентарь</h1>${stat('power','Сила '+m.power)}</div>
+ put('main',`<div class="toolbar"><h1>Инвентарь</h1>${stat('power','Сила '+m.power)}${btn('equipBest','Надеть лучшее','gold',!S.items.some(i=>!i.equipped&&!i.listed))}</div>
  <div class="bagGrid"><div class="panel"><div class="cap">${heading(m.name,'head')}<strong>Ур. ${m.level}</strong></div>
  <div class="dress"><div class="doll">${figure(mine().gear)}</div>
  <div class="equipment">${Object.entries(slots).map(([key,v])=>{
@@ -244,13 +244,15 @@ function shop(){
  ${list.map(l=>itemRow(l.item,l)).join('')||`<div class="empty">${I('market',48)}<h3>Лотов пока нет</h3><p>Выставь добычу из рюкзака по базовой цене или дороже.</p>${btn('tab:bag','В инвентарь')}</div>`}</div>
  <div class="note">${I('lock',17)}<span>Zcash Testnet · ${connection()} Имена сторон скрыты в окне сделки. Монеты за бои тратятся только на улучшения.</span></div>`)
 }
-function connection(){if(S.wallet.mode==='demo')return 'Демо без сети. Баланс условный.';return S.wallet.mode==='offline'?'Сервер запущен без кошелька.':S.wallet.online?'Кошелёк подключён.':'Нет связи с кошельком.'}
+function connection(){if(S.wallet.mode==='demo')return 'Демо без сети. Баланс условный.';return S.wallet.mode==='offline'?'Эта копия игры не принимает платежи.':S.wallet.online?'Кошелёк подключён.':'Нет связи с кошельком.'}
 function lotDialog(id){
  let l=S.market.find(l=>l.id===id);if(!l)return toast('Лот уже снят');
  popup(label(l.item),itemInfo(l.item)+`<div class="pair"><b>Цена</b><b>${money(l.price)}</b></div>`+(l.mine?
  btn('cancel:'+id,'Снять с рынка'):
- `<p>На балансе ${money(S.me.zats)}</p><div class="actions">${btn('buy:'+id+':'+l.price,'Купить с баланса','gold',S.me.zats<l.price)}${btn('wallet:'+id,'Из кошелька')}</div><p>${connection()}</p>`))
+ `<p>На балансе ${money(S.me.zats)}</p><div class="actions">${btn('buy:'+id+':'+l.price,'Купить с баланса','gold',S.me.zats<l.price)}${btn('wallet:'+id,S.wallet.mode!=='demo'&&!S.wallet.online?'Как проходит оплата':'Из кошелька')}</div><p>${connection()}</p>`))
 }
+// Our own purchase on the public testnet, see deploy/TESTNET.md.
+const realPurchase='https://testnet.cipherscan.app/tx/7872893ab9e272ea95d1a629b61a343b3d804e35f3226f018fe556350f7566c8';
 function wallet(id){
  let w=S.wallet,lot=S.market.find(l=>l.id===id);
  const price=lot?lot.price:100000;
@@ -262,7 +264,9 @@ function wallet(id){
  <p id="paySteps" role="status">Ждём платёж</p>
  <a class="gold button" href="${uri}">Открыть кошелёк</a>
  <p>Адрес получателя</p><code>${w.address}</code><p>Memo</p><code>${memo}</code>${btn('copy:uri','Копировать ссылку','link')}<input type="hidden" id="uri" value="${uri}">`:
- `<p>Для новых пополнений нужен синхронизированный тестовый кошелёк у владельца сервера. Настройка описана в README.</p>`))
+ `<h3>Как проходит покупка</h3><p>Игрок платит защищённым переводом с номером лота в memo. Сервер видит платёж ключом просмотра и выдаёт предмет. Потратить деньги этим ключом нельзя.</p>
+ <a class="gold button" href="${realPurchase}" target="_blank" rel="noopener">Открыть настоящую покупку</a>
+ <p>Так она выглядит для всех: комиссия и два защищённых действия. Не видно, кто заплатил, сколько и за что.</p><p>Чтобы принимать платежи, владелец сервера подключает тестовый кошелёк. Шаги описаны в README.</p>`))
 }
 function paySteps(){
  const seen=S.wallet.incoming?.[0];
@@ -309,10 +313,10 @@ document.addEventListener('click',async e=>{
  const [what,arg,m]=a.dataset.click.split(':'),id=Number(arg);
  switch(what){
  case 'close':modal.close();break;
- case 'tab':modal.close();slot='';openScreen(arg);break;
- case 'sound':sound=!sound;if(sound){soundOn();chime(620,.2,0)}paintHeader();break;
+ case 'tab':playSfx('menu');modal.close();slot='';openScreen(arg);break;
+ case 'sound':sound=!sound;if(sound){soundOn()?.then(()=>playSfx('menu'))}else stopSounds();paintHeader();break;
  case 'motion':reduced=!reduced;try{localStorage.motion=reduced?'off':'on'}catch{}document.body.classList.toggle('reduce',reduced);settings();break;
- case 'settings':settings();break;
+ case 'settings':playSfx('menu');settings();break;
  case 'feed':popup('Последняя добыча',S?.feed.length?S.feed.map(f=>`<div class="pair"><span>${f.name} · ${f.item}</span>${rarity(f)}</div>`).join(''):'На сервере пока нет находок.');break;
  case 'access':showAccess();break;
  case 'copy':copy(arg);break;
@@ -331,12 +335,22 @@ document.addEventListener('click',async e=>{
  case 'create':if(await act('create'))party();break;
  case 'leave':await act('leave');break;
  case 'item':itemDialog(id);break;
+ case 'openChest':await Chests.claim(id);break;
  case 'chest':Chests.dialog(id);break;
  case 'proof':Chests.item(id);break;
  case 'lot':lotDialog(id);break;
  case 'wallet':wallet(id);break;
  case 'buy':await act('buy',{lot:id,price:Number(m)},'Предмет в рюкзаке');break;
  case 'cancel':await act('cancel',{lot:id},'Лот снят');break;
+ case 'equipBest':{
+  const result=await act('equipBest');
+  if(result){
+   const count=result.equippedBestCount;
+   toast(count?'Обновлено слотов: '+fmt(count):'Лучшие вещи уже надеты');
+   if(count)playSfx('confirm');
+  }
+  break
+ }
  case 'equip':case 'unequip':case 'upgrade':await act(what,{item:id},what==='equip'?'Надето':what==='upgrade'?'Улучшено':'Снято');break;
  case 'salvage':await act('salvage',{item:id},'Разобрано на монеты');break;
  case 'listItem':popup('Выбери вещь',S.items.filter(x=>x.sellable&&!x.listed&&!x.equipped).map(i=>itemRow(i).replace('item:','sell:')).join('')||'<p>В рюкзаке нет редких вещей для продажи. Надетый предмет сначала сними.</p>');break;
@@ -347,7 +361,12 @@ document.addEventListener('click',async e=>{
  }
  }
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!modal.open&&$('arena')?.classList.contains('big')){document.body.classList.remove('noScroll');$('arena').classList.remove('big')}});
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&!modal.open&&$('arena')?.classList.contains('big')){document.body.classList.remove('noScroll');$('arena').classList.remove('big')}
+ if(e.code!=='KeyE'||e.repeat||e.ctrlKey||e.altKey||e.metaKey||modal.open||busy||e.target?.closest('input,textarea,select,[contenteditable]'))return;
+ const open=$('chests')?.querySelector('.openChestBtn');
+ if(open){e.preventDefault();open.click()}
+});
 document.addEventListener('submit',async e=>{
  e.preventDefault();if(busy)return;
  const f=new FormData(e.target),kind=e.target.id;

@@ -63,7 +63,7 @@ class Behavior:
         self.assertEqual(first['state']['items'], [])
         self.assertEqual(first['state']['wallet'], {'mode': 'offline', 'online': False})
         self.assertEqual(len(first['state']['zones']), 15)
-        self.assertEqual(server.ZONES[0][2][0], 66000)
+        self.assertEqual(server.ZONES[0][2][0], 71000)
         lead = invoke(self.store, 'action', 'POST', {'action': 'create'}, first['token'])
         self.assertEqual(lead['status'], 200, lead['body'])
         joined = invoke(self.store, 'action', 'POST',
@@ -173,10 +173,41 @@ class HostedTests(Behavior, unittest.TestCase):
         sealed = call('state', token)
         self.assertEqual((sealed['chests'][0]['height'], sealed['items']), (103, []))
         beacon.tip = 104
-        opened = call('state', token)
+        ready = call('state', token)
+        self.assertTrue(ready['chests'][0]['ready'])
+        self.assertEqual((ready['chests'][0]['hash'], ready['items'], ready['me']['opened']), (None, [], 0))
+        action = {'action': 'openChest', 'chest': ready['chests'][0]['id']}
+        opened = call('action', token, action)
+        self.assertEqual(opened['openedChest']['hash'], beacon.of(103))
         self.assertEqual(opened['items'][-1]['proof']['hash'], beacon.of(103))
         beacon.tip += 5
         self.assertEqual(call('state', token)['items'], opened['items'])
+        with self.assertRaises(server.GameError) as retry:
+            request(self.store, 'action', token, action, clock=lambda: now[0], beacon=beacon)
+        self.assertEqual(retry.exception.status, 409)
+
+    def test_bulk_chest_results_persist_through_new_hosted_instances(self):
+        beacon, now = FakeBeacon(), [1000.0]
+
+        def call(endpoint, token='', data=None):
+            status, body = request(self.store, endpoint, token, data or {}, clock=lambda: now[0], beacon=beacon)
+            self.assertEqual(status, 200)
+            return json.loads(body)
+        token = call('login', data={'name': 'BulkHero'})['token']
+        now[0] += 60
+        first = call('state', token)['chests'][0]
+        beacon.tip = 101
+        now[0] += 60
+        second = call('state', token)['chests'][1]
+        beacon.tip = 105
+        now[0] += 60
+        waiting = call('state', token)['chests'][2]
+        result = call('action', token, {'action':'openReadyChests'})
+        self.assertEqual([c['id'] for c in result['openedChests']], [first['id'], second['id']])
+        self.assertTrue(any(c['id'] == waiting['id'] and not c['hash'] for c in result['chests']))
+        self.assertEqual(result['me']['opened'], second['last'])
+        retry = call('action', token, {'action':'openReadyChests'})
+        self.assertEqual((retry['openedChests'], retry['items']), ([], result['items']))
 
     def test_network_is_used_only_on_vercel_and_not_on_every_request(self):
         looks = []

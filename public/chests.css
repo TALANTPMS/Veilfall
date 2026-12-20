@@ -1,19 +1,14 @@
 #chests{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) minmax(0,1.25fr);gap:14px 22px;align-items:center;margin:14px 0;padding:14px 18px;background:var(--panel);border:1px solid #ffffff1a}
 #chests b{display:block;font-size:16px;line-height:1.25}#chests span{font-size:14px;color:#b9bec9}#chests b span{font-size:inherit}
 .chestNow,.chestLast{display:flex;align-items:center;gap:14px;min-width:0}.chestLast button{margin-left:auto;flex:none}
-.chestArt{width:52px;height:46px;flex:none;overflow:visible}.chestArt .body{fill:#7a4a26}.chestArt .lid{fill:#95602f;transform-origin:32px 24px}.chestArt .iron{fill:#c99a45}.chestArt .lock{fill:#f4d27a}.chestArt .glow{fill:#ffe9a6;opacity:0}
-.chestArt.open .lid{transform:translateY(-9px) scaleY(.45);fill:#6b4020}.chestArt.open .glow{opacity:.85}.chestArt.open .iron{clip-path:inset(38% 0 0 0)}
-.chestNow .chestArt{animation:rattle 3.2s infinite}.chestLast.flash{animation:burst 1.3s ease-out 2}
 .chainLine{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px}.chainLine:empty{display:none}
 .chainLine i{font-style:normal;display:grid;place-items:center;height:56px;border:1px dashed #ffffff47;position:relative}.chainLine i.mined{background:#24506b;border:1px solid #6fb6d8}.chainLine i.key{border:2px solid var(--gold)}
-.chainLine small{position:absolute;bottom:2px;font-size:12px;color:#dfe6ee}.chainLine b{margin-bottom:14px}.chainLine .chestArt{width:26px;height:22px}
+.chainLine small{position:absolute;bottom:2px;font-size:12px;color:#dfe6ee}.chainLine b{margin-bottom:14px}.chainLine .chestArt{width:29px;height:26px}
 .chainOff{grid-column:1/-1;margin:0;color:#ffd1a8}
 .hashField{display:block;margin:14px 0 6px;font-size:14px}.hashField input{width:100%;margin-top:6px;font:14px/1.4 ui-monospace,Consolas,monospace}
 .ruler{height:14px;background:#ffffff1f;position:relative;margin:6px 0 10px}.ruler i{position:absolute;inset:0 auto 0 0;background:#3f8d6b;min-width:2px}.ruler u{position:absolute;top:-4px;bottom:-4px;width:3px;margin-left:-1px;background:var(--gold)}
-#verdict .good,#verdict .bad{font-weight:700;padding:12px;border:1px solid}#verdict .good{color:var(--green)}#verdict .bad{color:#ff9a92}
-@keyframes rattle{0%,86%,100%{transform:none}89%{transform:rotate(-4deg)}92%{transform:rotate(4deg)}95%{transform:rotate(-2deg)}}
-@keyframes burst{0%{box-shadow:0 0 0 0 #ffe39c}40%{box-shadow:0 0 34px 8px #ffe39c88}100%{box-shadow:none}}
-.reduce .chestArt,.reduce .chestLast.flash{animation:none}@media(prefers-reduced-motion:reduce){.chestArt,.chestLast.flash{animation:none!important}}
+#verdict .good,#verdict .bad,#verdict .gone{font-weight:700;padding:12px;border:1px solid}#verdict .good{color:var(--green)}#verdict .bad{color:#ff9a92}#verdict .gone{color:#ffd48a}
+@media(min-width:851px){#chests:not(:has(.chainLine)){grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 @media(max-width:850px){#chests{grid-template-columns:minmax(0,1fr)}}@media(max-width:430px){.chestLast{flex-wrap:wrap}.chestLast button{margin-left:0;width:100%}}
 .season{grid-column:1/-1;margin:0;font-size:13px;color:#b9bec9}
 #lang{min-width:44px;min-height:40px;font-weight:700}
@@ -21,3 +16,40 @@
 .actor.leader .tag{color:#ffce54}
 
 .chestGuide{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 12px;padding-bottom:11px;border-bottom:1px solid #ffffff1a}.chestGuide b{color:#f4d27a}.chestNow>div,.chestLast>div{min-width:0}.chestLast>div{flex:1}
+
+/* Brass and dark oak: each lid has its own perspective, pivoted at the rear hinge. */
+.chestArt{width:68px;height:61px;flex:none;overflow:visible;filter:drop-shadow(0 3px 5px #090812a6)}
+.chestGuide+.chestNow{align-self:center}
+.chestLast:has(.chestTreasure){border-radius:6px;background:linear-gradient(90deg,#a879291a,transparent 70%)}
+.chestOpenLid,.chestShutLid{transform-origin:48px 36px;transform-box:view-box}
+.chestArt.sealed .chestOpenLid,.chestArt:not(.sealed):not(.opening) .chestShutLid{display:none}
+.chestArt.opening .chestOpenLid{animation:veilChestOpen 610ms cubic-bezier(.25,.40,.35,1) both}
+.chestArt.opening .chestShutLid{animation:veilChestShut 610ms cubic-bezier(.25,.40,.35,1) both}
+.chestArt.opening .chestTreasure{animation:veilChestTreasure 880ms ease-out both}
+.chestArt.opening .chestSparks{transform-origin:48px 36px;transform-box:view-box;animation:veilChestSparks 1080ms ease-out both}
+/* Switch the two lid faces exactly at the hinge edge; no cross-fade or doubled rim. */
+@keyframes veilChestShut{0%,12%{visibility:visible;transform:none}42%{visibility:visible;transform:scaleY(.035)}42.01%,100%{visibility:hidden;transform:scaleY(.035)}}
+@keyframes veilChestOpen{0%,42%{visibility:hidden;transform:scaleY(.04)}42.01%{visibility:visible;transform:scaleY(.04)}100%{visibility:visible;transform:none}}
+@keyframes veilChestTreasure{0%,45%{opacity:0;transform:translateY(9px)}67%{opacity:1;transform:translateY(-3px)}100%{transform:none}}
+@keyframes veilChestSparks{0%,48%{opacity:0;transform:scale(.45)}70%{opacity:1}100%{opacity:.8;transform:none}}
+@media(prefers-reduced-motion:reduce){.chestArt.opening *{animation:none!important}.chestArt.opening .chestShutLid{display:none}}
+.reduce .chestArt.opening *{animation:none!important}.reduce .chestArt.opening .chestShutLid{display:none}
+
+.chestReady{padding:6px 8px;border-left:2px solid #f0bd66;background:linear-gradient(90deg,#a879291f,transparent)}
+.openChestBtn{display:block;margin:8px 0 0;padding:6px 12px;font-size:14px;min-height:38px}
+.openChestBtn kbd{margin-left:5px;padding:1px 4px;background:#4a2b2526;border:1px solid #51332955;border-radius:4px}
+.chestReveal{text-align:center}
+.chestScene{display:grid;place-items:center;min-height:212px;border-radius:12px;background:radial-gradient(ellipse at 50% 58%,#70514154,transparent 72%),#1c1a23}
+.chestScene .chestArt{width:min(248px,76vw);height:auto}
+.chestRevealResult{margin-top:12px;animation:veilRevealUI 700ms ease-out both}
+.chestRevealResult>small,.chestRewardCard small{display:block;color:#c3b9a8}
+.chestRewardCard{display:flex;gap:12px;align-items:center;justify-content:center;text-align:left;margin:0 auto 8px;max-width:min(340px,100%);padding:10px;border:1px solid #e0b25955;border-radius:8px;background:#d2a25b10}
+.chestRewardCard>div:last-child{min-width:0;overflow-wrap:anywhere}
+.chestRevealButtons{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:14px}
+@keyframes veilRevealUI{0%,67%{opacity:0;transform:translateY(6px)}100%{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.chestRevealResult{animation:none!important}}
+.reduce .chestRevealResult{animation:none}
+@media(pointer:coarse){.openChestBtn kbd{display:none}}
+
+.chestProofList{margin-top:10px;text-align:left;max-height:140px;overflow:auto;color:#c9c4ba}
+.chestProofList summary{cursor:pointer}.chestProofList button{display:block;padding:5px 8px}
