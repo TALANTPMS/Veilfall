@@ -2,19 +2,22 @@
 
 Deploy the project root (the directory containing `vercel.json` and `server.py`)
 as a Vercel **Preview**. Keep Vercel Authentication enabled for that environment.
-Vercel serves `public/` directly and executes the three WSGI endpoints in `api/`.
+Vercel serves `public/` directly and executes the WSGI endpoints in `api/`.
 There is no long-running Python process, no worker, and no wallet integration
 in this deployment. Windows/local `run.bat` and `python demo.py` are unchanged.
 
 1. Use an isolated Postgres database or a dedicated provider branch for the
    demo, ideally near the Vercel Function region. Do not reuse a production
    database or a real wallet database. Run `vercel-schema.sql` with its owner
-   or provisioner before deploying. The runtime role needs only schema USAGE
-   and SELECT/UPDATE on `veilfall_demo_state`.
+   or provisioner before deploying. For a fresh, dedicated Vercel Preview DB,
+   you can set `VEILFALL_INIT_PREVIEW_DB=1` on the Preview branch instead,
+   then open `/api/ready` to initialize the schema without resetting progress.
+   Remove the flag after initialization. Normally the runtime role needs only
+   schema USAGE and SELECT/UPDATE on `veilfall_demo_state`.
 2. Set **VEILFALL_DATABASE_URL** only in the intended Vercel Preview
    environment. Use the provider's pooled Postgres URI with a trusted TLS
    hostname. The adapter verifies both the certificate and hostname via
-   libpq's system CA files. Never commit, share, or print the URI.
+   the bundled certifi CA file. Never commit, share, or print the URI.
 3. Deploy a preview from the private repository. Verify authentication, open
    the root page, create a fresh hero, observe ordinary combat, reload, and
    verify the session still works. Request `/api/state` without a bearer

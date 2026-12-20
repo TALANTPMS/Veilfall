@@ -83,6 +83,12 @@ class HostedTests(Behavior, unittest.TestCase):
     def setUp(self):
         self.store = SnapshotStore()
 
+    def test_ready_reports_storage_without_creating_player(self):
+        with patch.object(self.store, 'ready', create=True) as probe:
+            self.assertEqual(invoke(self.store, 'ready', 'GET')['body'], {'ready': True})
+            probe.assert_called_once_with()
+            self.assertIsNone(self.store.data)
+
     def test_requires_auth_and_methods_before_opening_storage(self):
         with patch.object(self.store, 'locked', side_effect=AssertionError):
             self.assertEqual(invoke(self.store, 'state', 'GET')['status'], 401)

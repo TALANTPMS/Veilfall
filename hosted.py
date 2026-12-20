@@ -35,19 +35,52 @@ class HostedGame(server.Game):
 
 class PostgresStore:
     @contextmanager
-    def locked(self):
+    def connection(self):
         url = os.getenv('VEILFALL_DATABASE_URL') or os.getenv('DATABASE_URL') or os.getenv('POSTGRES_URL')
         if not url:
             raise server.GameError('Хранилище демо не настроено', 503)
+        from certifi import where
         from psycopg import connect
-        with connect(url, connect_timeout=5, sslmode='verify-full', sslrootcert='system') as db:
+        # A bundled CA file avoids Lambda/libpq system CA path differences.
+        # Keep hostname and certificate verification, even if the URI asks for less.
+        with connect(url, connect_timeout=5, sslmode='verify-full', sslrootcert=where()) as db:
+            yield db
+
+    @staticmethod
+    def pick_row(db, lock):
+        stmt = 'SELECT image FROM veilfall_demo_state WHERE id = 1'
+        try:
+            with db.transaction():
+                row = db.execute(stmt + (' FOR UPDATE' if lock else '')).fetchone()
+        except Exception as exc:
+            if getattr(exc, 'sqlstate', None) != '42P01':
+                raise
+            row = None
+        if row is not None:
+            return row
+        if (os.getenv('VERCEL_ENV') != 'preview'
+                or os.getenv('VEILFALL_INIT_PREVIEW_DB') != '1'):
+            raise server.GameError('Хранилище ещё не инициализировано', 503)
+        # Concurrent first invocations serialize creation. Never replace progress.
+        db.execute('SELECT pg_advisory_xact_lock(1196821831)')
+        db.execute('''CREATE TABLE IF NOT EXISTS veilfall_demo_state (
+            id SMALLINT PRIMARY KEY CHECK (id = 1),
+            image BYTEA CHECK (octet_length(image) <= 8388608))''')
+        db.execute('INSERT INTO veilfall_demo_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING')
+        return db.execute(stmt + (' FOR UPDATE' if lock else '')).fetchone()
+
+    def ready(self):
+        with self.connection() as db:
+            db.execute("SET LOCAL statement_timeout = '8s'")
+            self.pick_row(db, False)
+
+    @contextmanager
+    def locked(self):
+        with self.connection() as db:
             db.execute("SET LOCAL lock_timeout = '3s'")
             db.execute("SET LOCAL statement_timeout = '8s'")
             db.execute("SET LOCAL idle_in_transaction_session_timeout = '10s'")
-            # The migration seeds the singleton; no app-side DDL permissions.
-            row = db.execute('SELECT image FROM veilfall_demo_state WHERE id = 1 FOR UPDATE').fetchone()
-            if row is None:
-                raise server.GameError('Хранилище демо не инициализировано', 503)
+            row = self.pick_row(db, True)
 
             def save(blob):
                 db.execute('UPDATE veilfall_demo_state SET image = %s WHERE id = 1', (blob,))
@@ -83,8 +116,32 @@ def request(store, endpoint, token, data, clock=time.time):
             return status, encoded
 
 
+def db_failure_hint(exc):
+    # Log only predefined classes, never driver text or connection strings.
+    known = {
+        '28P01': 'authentication', '3D000': 'database_missing',
+        '42501': 'database_permissions', '42P01': 'schema_missing',
+        '55P03': 'lock_timeout', '57014': 'statement_timeout',
+    }
+    state = getattr(exc, 'sqlstate', None)
+    if state in known:
+        return known[state]
+    msg = str(exc).lower()
+    for markers, label in (
+        (('password authentication failed', 'role does not exist'), 'authentication'),
+        (('certificate', 'ssl', 'channel binding'), 'tls'),
+        (('translate host', 'name or service not known'), 'dns'),
+        (('timeout', 'timed out'), 'connect_timeout'),
+        (('connection refused', 'network is unreachable', 'connection reset'), 'network'),
+        (('endpoint is disabled', 'endpoint is unavailable'), 'endpoint'),
+    ):
+        if any(marker in msg for marker in markers):
+            return label
+    return 'unclassified'
+
+
 def create_app(endpoint, store=None):
-    methods = {'login': 'POST', 'state': 'GET', 'action': 'POST'}
+    methods = {'login': 'POST', 'state': 'GET', 'action': 'POST', 'ready': 'GET'}
     method = methods[endpoint]
     store = store if store is not None else PostgresStore()
 
@@ -101,7 +158,7 @@ def create_app(endpoint, store=None):
                 raise server.GameError('Метод не поддерживается', 405)
             bearer = environ.get('HTTP_AUTHORIZATION') or ''
             token = bearer[7:] if bearer.startswith('Bearer ') else ''
-            if endpoint != 'login' and (not token or len(token) > 100):
+            if endpoint in ('state', 'action') and (not token or len(token) > 100):
                 raise server.GameError('Войдите в игру', 401)
             data = {}
             if method == 'POST':
@@ -114,12 +171,16 @@ def create_app(endpoint, store=None):
                     raise server.GameError('Неверный JSON', 400) from None
                 if not isinstance(data, dict):
                     raise server.GameError('Неверный формат запроса', 400)
-            status, body = request(store, endpoint, token, data)
+            if endpoint == 'ready':
+                store.ready()
+                status, body = 200, b'{"ready":true}'
+            else:
+                status, body = request(store, endpoint, token, data)
         except server.GameError as exc:
             status, body = exc.status, json.dumps({'error': str(exc)}, ensure_ascii=False).encode()
         except Exception as exc:
             # Don't log DSNs, Authorization headers, or request bodies.
-            logging.error('Veilfall preview failure: %s', type(exc).__name__)
+            logging.error('Veilfall preview failure: %s (%s)', type(exc).__name__, db_failure_hint(exc))
             status, body = 503, '{"error":"Демо временно недоступно"}'.encode()
         headers.append(('Content-Length', str(len(body))))
         start_response(f'{status} {HTTPStatus(status).phrase}', headers)
