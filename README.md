@@ -1,97 +1,130 @@
 # Veilfall
 
-## Build Weekend · Quick start for judges
+**A browser RPG where a Zcash block opens every chest.** Win a fight and the game names a testnet block that does not exist yet. When it is mined, its hash decides your loot. Anyone can check it, with no wallet and no trust in our server. Rare items can be bought with a shielded testnet payment that does not show the buyer, the amount or the item on the chain.
 
-Veilfall is a browser RPG for one to three players. Turn-based auto-battles produce gear that can be equipped or traded. The game separates upgrade coins from its Zcash Testnet marketplace balance.
+![A hero in the forest. Under the arena, a sealed chest waits for a testnet block](docs/battle.webp)
 
-1. From the exact submission commit, run `python server.py` (Python 3.10+) and open <http://127.0.0.1:8080>.
-2. For a repeatable marketplace rehearsal, run `python demo.py --showcase` and open <http://127.0.0.1:8081> in two browser profiles. Sell an eligible item from one account, buy it from the other, then reload and check the buyer’s inventory. This mode uses **simulated balances; no Zcash is sent**.
-3. Run `python -m unittest discover -v` for the automated checks. See [marketplace QA](MARKET_QA.md) for the recorded two-profile results and known interface gaps.
-4. For a real checkout, use **Zcash Testnet only** and a receiving service that has finished syncing. The game checks the invoice memo and confirmations before crediting its internal balance. The operator can see what is required to credit a receipt; the listing does not show either party’s wallet address. Seller withdrawals to an external wallet are not supported.
+## For judges: three minutes
 
-**Build Weekend season, faster progress.** Первая победа гарантирует вещь. Вторую зону можно открыть за пять побед.
+1. **Play.** Open the game, type a name and watch. The first chest always holds an item and usually opens within two minutes. Testnet blocks set the pace, so it can take four.
+2. **Check your chest.** Press **Check this chest**. Your browser asks a public explorer for the block hash, repeats the calculation and shows every step. Change one digit of the hash and the check fails.
+3. **See a real purchase.** [This testnet transaction](https://testnet.cipherscan.app/tx/7872893ab9e272ea95d1a629b61a343b3d804e35f3226f018fe556350f7566c8) bought an item in the game. The explorer shows a fee and two Ironwood actions. It does not show who paid, how much or for what.
 
-Пиксельная браузерная RPG для 1–3 человек. Нужен Python 3.10 или новее. Игре достаточно стандартной библиотеки. Сервер запускает один участник.
+Run it locally with one command and no packages: `python server.py`, then open <http://127.0.0.1:8080>.
 
-## Быстрый старт
+## 1. Team
 
-1. Распакуй ZIP. В папке Veilfall выполни `python server.py`. На Windows можно открыть `run.bat`, на macOS или Linux использовать `python3 server.py`.
-2. Открой [игру](http://127.0.0.1:8080) и введи имя. Герой стартует в шортах, с пустым рюкзаком и атакой кулаком.
-3. Во вкладке «Бой» нажми на название локации для перехода. Новая зона открывается каждый уровень до пятнадцатого. Пауза останавливает весь отряд.
-4. Запомни адрес сервера. Браузер хранит личный ключ входа для этого адреса. Чтобы открыть того же героя в другом браузере, заранее скопируй ключ из настроек и на стартовом экране нажми «Войти по ключу». Не передавай личный ключ другим игрокам. Для игры вместе используется отдельный шестизначный код отряда.
-5. Остановка сервера — Ctrl+C. Прогресс хранится в game.sqlite3. Не удаляй базу. Если охота активна, после перезапуска пройдённое время будет досчитано. Сначала поставь игру на паузу, если не хочешь фармить.
+- Name: Arman ([ArmanDev89](https://github.com/ArmanDev89)). Role: block-opened chests, testnet payments, English interface, testing
+- Name: Artur Artyomov ([Ravexi1](https://github.com/Ravexi1)). Role: season balance, shop, privacy, limits, CI
+- Name: Saveliy ([TALANTPMS](https://github.com/TALANTPMS)). Role: game design, combat, art, interface, hosting
 
-### Вместе с телефона
+The game was written during Build Weekend, on 20 December 2026. The Manrope and Oswald fonts are reused under the [Open Font License](public/). The team used AI assistants, including Claude Code, for code, tests and text.
 
-В доверенной локальной сети запусти `python server.py --host 0.0.0.0`. На телефоне в той же сети открой адрес компьютера с портом 8080, например `http://192.168.1.12:8080`. Подставь IPv4 своего компьютера. Нажми «Отряд» → «Создать комнату». Друзья вводят код в меню «Отряд». Для проверки на одном устройстве используй разные профили браузера. У всех должен быть открыт один сервер. Для подключения к высокой зоне нужен её уровень.
+## 2. Project Description
 
-### Быстрая демонстрация без кошелька
+**What problem does it solve?** A loot game asks players to believe that its dice are fair and that nobody sees what they spend. Usually neither can be checked. The server rolls in secret, and a purchase on a public chain shows everyone who bought what.
 
-По умолчанию `python demo.py` запускает [локальный предпросмотр](http://127.0.0.1:8081) **с сезонной прогрессией и шансами**. Новый герой начинает с первого уровня, без предметов, монет и tZEC. Кошелёк не подключается; сохранение предпросмотра хранится в памяти до остановки. Если порт 8081 недоступен, запусти `python demo.py --port 0` и открой адрес из терминала.
+**Who is it for?** Players who want fair loot, and developers who want a working example of two Zcash patterns: a block hash as public randomness, and a shop that takes shielded payments without holding a spending key.
 
-Для отдельной проверки интерфейса рынка и поздних локаций запусти **`python demo.py --showcase`**. Только этот явно обозначенный режим «ТЕСТ» даёт уровень 15, 500 монет, условные 0,005 tZEC и одну обычную вещь после каждой победы. Реальных платежей нет. Следующие шаги относятся только к `--showcase`:
+**How does it work?**
 
-1. Открой стенд в двух профилях браузера, выбери разные имена. В первом профиле купи в лавке редкий клинок за 60 000 затоши.
-2. В первом профиле зайди в инвентарь, выбери клинок и надень его. Затем нажми на занятый слот, улучши и сними вещь.
-3. Выбери клинок в рюкзаке, нажми «Продать» и оставь базовую цену. Во втором профиле открой рынок, выбери лот и нажми «Купить с баланса».
-4. Перезагрузи игру. У покупателя должен остаться улучшенный клинок и 0,0044 tZEC, у продавца — 0,005 tZEC. Создай комнату, позови ещё одного героя и перейди в зону 15.
+1. Your hero fights on its own, also after you close the page. Gear changes the look, the numbers and the skills. Up to three heroes can fight as a party.
+2. Every victory seals a chest to a future block. The hash of that block decides whether there is an item and which one.
+3. Spare common gear becomes coins for upgrades. Rare gear and better can be sold on the market.
+4. The Keeper's shop always has six specific items. The game sells items, never chances.
 
-## Правила
+The season runs faster than normal so that a short visit shows progress. The game says so on the screen. There are 15 zones, 13 kinds of enemies and two bosses.
 
-- Сервер обрабатывает ход раз в 2,4 секунды. Каждая четвёртая схватка усилена. После исхода бой начинается заново. При смене состава или зоны схватка сбрасывается. При выходе из группы герой переходит в соло на паузе.
-- Победа даёт от 1 до 10 XP и 4 + 2 × номер зоны монет. Для перехода с уровня n на следующий нужно 5 × n² XP при n < 6, затем 30 × n² − 900 XP. Потерянные секунды рассчитываются по часам сервера порциями до 600 ходов. Время, результат и добыча фиксируются в одной транзакции.
-- Первая победа каждого героя даёт обычную (80%) или необычную (20%) вещь. Затем действуют [шансы зоны](DropRates.md). Предметы улучшаются до +10 за монеты. Цена следующей ступени равна 10 × (ступень + 1)² × номер редкости, начиная с единицы.
-- Обычные вещи дают умеренный стартовый бонус. При +10 характеристики одной обычной вещи не выше двойных исходных; бонус растёт целыми значениями по мере улучшения, поэтому отдельный шаг может не поменять цифру. Предметы, редкости, цена, сохранённые уровни улучшения и шанс добычи не сбрасываются.
-- Рядом с врагом показаны уровень зоны и относительная метка «Низкая угроза», «Равный» или «Опасный». Оценка сравнивает эффективное число ударов один на один с твоей текущей экипировкой и не обещает исход: отряд, круговой удар и контратака могут его поменять.
-- Надетая вещь меняет облик и характеристики. У меча круговой удар с 70% урона по дополнительным целям. Щит поглощает до трети максимального HP за бой. Кинжал позволяет выжившему герою ответить на удар с 60% своей атаки. Во второй руке помещается только щит или кинжал. Руна усиливает и кулаки, и оружие. Спутники дают характеристики и видны в бою.
-- В рейтингах видны активное время, число открытых сундуков и сила героя. Сила равна пятикратной атаке плюс четырёхкратная броня плюс максимум HP плюс 20 за навык.
-- Обновление через опрос сервера. Системная настройка уменьшенного движения учитывается при первом входе. Дальше её можно менять в настройках. Звук включается в шапке.
+![The check repeats the calculation in the browser](docs/check.webp)
 
-## Сезонный рынок
+![The market. The Keeper always sells six specific items](docs/market.webp)
 
-В лавке Смотрителя шесть лотов по базовой цене. На витрине два редких предмета, два эпических, один мифический и ястреб. После покупки появляется такой же товар с новым номером лота. Покупатель всегда видит конкретную вещь и её параметры до оплаты.
+## 3. Zcash Integration
 
-- Продать можно снятый предмет от редкого и выше. Минимум для редкого предмета составляет 60 000 затоши, для питомца цена соответствующей редкости умножается на пять. Одновременно у героя может быть до десяти лотов. Через 72 часа непроданный предмет освобождается в рюкзаке.
-- Свободный обычный предмет можно разобрать за 15 монет, необычный за 40. Разбор удаляет вещь навсегда. На экипированные или выставленные вещи действие не распространяется.
-- После обновления старого сохранения сервер снимет с продажи неподходящие вещи и сохранит до десяти последних допустимых лотов на 72 часа. Инвентарь и балансы останутся у владельцев.
+| Zcash feature | What it does here | Code |
+| --- | --- | --- |
+| Testnet block hash | Decides every chest. The block is three ahead of the tip and opens the chest once it has another block on top | [`veil.py`](veil.py), [`public/veil.js`](public/veil.js) |
+| Shielded payments with memos | Pay for a specific listing. The memo links the payment to the hero and the listing | [`wallet.py`](wallet.py) |
+| Viewing keys | The game host runs a watch-only wallet. It sees payments and cannot spend them | [`deploy/TESTNET.md`](deploy/TESTNET.md) |
+| ZIP 321 payment links | Open a wallet with the address, the amount and the memo filled in | [`public/game.js`](public/game.js) |
 
-Клиент получает `season`, `ranks.opened` и `me.opened`. Поле `item.sellable` указывает, допускает ли редкость продажу, `item.salvage` содержит сумму разбора в монетах или ноль. Для разбора отправь `{"action":"salvage","item":7}` на `POST /api/action` с ключом своего героя и нужным ID предмета. У лота есть `shop` и `expiresAt` в миллисекундах Unix. [Проверка двух профилей](MARKET_QA.md).
+**Tools.** [zecd](https://github.com/zecrocks/zecd) 0.11.0-rc1 as a light wallet, and the CipherScan testnet API for block hashes.
 
-### Запуск за прокси
+**How a chest is calculated.** `HMAC-SHA256(block hash, "veilfall/chest/v1|hero|victory|zone|0")` gives two numbers below 1,000,000 without modulo bias. The first is compared with the [published odds](DropRates.md), the second picks the item. Python and JavaScript share [224 test vectors](vectors.json).
 
-С одного IP можно создать пять героев за любые десять минут. При превышении сервер возвращает HTTP 429. Вход по ключу остаётся доступным. По умолчанию учитывается адрес соединения. Включай `VEILFALL_PROXY=1` только за доверенным прокси, который подставляет адрес клиента последним в `X-Forwarded-For` и закрывает прямой доступ к серверу. Счётчик в SQLite хранит хеш адреса и время успешной регистрации. При следующей транзакции устаревшие записи удаляются.
+**What stays private, and who can see it**
 
-## Zcash Testnet
+| | A purchase | Loot |
+| --- | --- | --- |
+| People watching the chain | That a shielded transaction happened, its time and its fee | Nothing |
+| Other players | That a listing is gone. No names | The public feed: hero name and item. An item for sale carries the number of the hero who found it |
+| The game server | Buyer, seller, item and amount | Everything |
+| The explorer | The game server's address, and yours when you check a chest | The block you ask about |
 
-Основной сервер начинает с нулевого баланса. Охота и продажи доступны без подключения кошелька. Для оплаты нужны полученные на сервере tZEC либо платёж через совместимый кошелёк тестовой сети. Игровые монеты на рынке не принимаются. Один tZEC соответствует 100 000 000 затоши.
+**What you trust us with.** The server keeps the items and the game balance. It cannot know a block hash in advance, and your browser remembers every promised block, so a changed promise is visible. Like any game server, it could still refuse to record a victory.
 
-Используется общая принимающая учётная запись Zallet и внутренний баланс каждого игрока. Клиент формирует платёжную ссылку ZIP 321 с уникальным memo. Вариант «Из кошелька» добавляет к нему номер лота. Приложение отправителя должно поддерживать Zcash Testnet и сохранять memo. Можно скопировать реквизиты вручную. Прежде чем подтверждать, сверь адрес, сумму и memo. Сервер видит зачисления через локальный RPC. В браузер не передаются ключи кошелька.
+## 4. Installation
 
-### Настройка владельцем сервера
+- Prerequisites: Python 3.10 or newer and a current browser
+- Dependencies: none for the game. Node.js is needed only to compare the test vectors
+- Installation steps:
 
-1. Подготовь отдельный синхронизированный Zallet в тестовой сети. Включи RPC на loopback. Нужен принадлежащий этому кошельку тестовый Unified Address с защищённым получателем. Не используй адреса или средства основной сети. Не открывай RPC в локальную сеть или интернет.
-2. В окружении процесса задай `ZALLET_RPC` со значением локального адреса RPC, например `http://127.0.0.1:28232/`, `ZALLET_ADDRESS` со своим полным адресом utest1… и `ZALLET_AUTH` для HTTP Basic в формате имя пользователя и пароль, разделённые двоеточием. Используй защищённое окружение. Не записывай пароль в исходники. Запусти `python server.py`.
-3. Открой «Рынок» и нажми на баланс. Проверь статус. При отключённом RPC запросы пополнения закрыты. Храни этот кошелёк вместе с одной базой игры. Не расходуй и не перемещай полученные средства в обход сервера.
-4. Сервер каждые 12 секунд запрашивает z_listunifiedreceivers и z_listunspent. Учитываются адрес, пул, внешний выход, сумма в затоши, точный memo и не менее трёх подтверждений. Повторная обработка исключается по txid, пулу и индексу выхода. Точная оплата доступного лота запускает покупку. При несовпадении суммы или уже закрытом лоте средства с распознанным memo остаются на внутреннем балансе. Неверный или отсутствующий memo автоматически не зачисляется.
+```bash
+git clone https://github.com/TALANTPMS/Veilfall
+cd Veilfall
+```
 
-С баланса выкуп мгновенный. Списание, начисление продавцу, смена владельца и закрытие лота проходят в одной транзакции SQLite. При оплате из внешнего кошелька лот не резервируется. Продавец получает внутренний баланс tZEC, отдельного перевода ему в блокчейне и вывода нет. Имена скрыты внутри сделки. Лента добычи и рейтинги публичны, поэтому по косвенным признакам иногда можно догадаться об участниках. Криптографическая анонимность интерфейса не гарантируется.
+## 5. Running the Project
 
-Прототип предназначен для локальных испытаний. Не рассчитан на публичный доступ или работу с реальными деньгами. Нет HTTPS, восстановления ключей, автоматической сверки при глубокой реорганизации цепи и поддержки mainnet. Входящие платежи проверены на локальном RPC-стенде. Живой перевод в Zcash Testnet не проводился.
+```bash
+python server.py                  # http://127.0.0.1:8080, chests opened by testnet blocks
+python demo.py --showcase         # http://127.0.0.1:8081, all zones and a pretend balance, no Zcash
+```
 
-### Материалы
+- The game needs outgoing access to `api.testnet.cipherscan.app`. Without it, fights go on and chests stay sealed until the network returns.
+- Progress is stored in `game.sqlite3`. Use `--db PATH` for another file.
+- To play from a phone in the same network, add `--host 0.0.0.0`.
+- Real testnet payments need a receiving wallet. [`deploy/TESTNET.md`](deploy/TESTNET.md) has the steps. Without one the shop says that the wallet is not connected.
+- [`deploy/railway.Dockerfile`](deploy/railway.Dockerfile) builds a hosted copy with its database on `/data`.
 
-- [Визуальный стиль Zcash](https://zcash.com/media-kit)
-- [ZIP 321](https://zips.z.cash/zip-0321)
-- [Настройка Zallet](https://zcash.github.io/zallet/config/index.html)
-- [Методы RPC](https://zcash.github.io/zallet/rpc/index.html)
-- [Формат z_listunspent](https://github.com/zcash/zallet/blob/main/book/src/zcashd/json_rpc.md#z_listunspent)
+`--showcase` is for looking at late zones and the market. Its loot is scripted and carries no proof, and the game labels it as a test.
 
-## Проверки и исходники
+## 6. Testing
 
-Команда `python -m unittest -v` запускает изолированные тесты без кошелька. Дополнительный сценарий `python check_browser.py` использует Playwright с Chromium. Для него отдельно установи `python -m pip install playwright` и `python -m playwright install chromium`. Можно указать свой исполняемый файл через CHROME. Эти зависимости не нужны игрокам.
+```bash
+python -m unittest                # 68 tests, 2 are skipped without PostgreSQL
+python check_vectors.py           # 224 shared vectors passed in Python and JavaScript
+```
 
-В CI на Python 3.13 обе проверки PostgreSQL используют изолированную базу. Команда `python check_vectors.py` сверяет результаты `veil.py` и `veil.js` с `vectors.json` из [#4](https://github.com/TALANTPMS/Veilfall/issues/4). Каждая запись задаёт аргументы `args`, результат `expected` и при необходимости имя функции `fn` (по умолчанию `roll`). Если нет всех трёх файлов, CI сообщает о пропуске. Неполный набор, пустая таблица или расхождение останавливают проверку.
+Both finish in under a minute and need no network or coins. CI runs them on every push, with PostgreSQL and a full [Chromium scenario](check_browser.py) with three players.
 
-Сервер и баланс находятся в server.py, платёжный адаптер в wallet.py, интерфейс и локальные ассеты в public. Условия распространения шрифтов Manrope и Oswald в public/OFL-*.txt. Игра является независимым проектом.
+Failure cases covered by tests include:
 
-Арены 11–15 уже входят в комплект как WebP. Для их регенерации из корня проекта можно запустить `python tools/make_zone_art.py` с Pillow; для запуска игры он не требуется.
+- **Chests:** the block is not mined or not confirmed yet, the network is gone, the server restarts, the hero is absent, a chest opens once, changed data is noticed.
+- **Payments:** wrong amount, a listing that is already sold or expired, the same payment read again, a payment to another address, an unsynced wallet, the wrong network.
+- **Server:** two buyers at once, too many new heroes, old saves, malformed requests.
+
+On 20 December 2026 we also ran on the public testnet:
+
+| Check | Result |
+| --- | --- |
+| A purchase with a real shielded payment | Block 4,766,101. The game saw it after 11 s and delivered the item after 131 s |
+| Chests, ten minutes with the prototype | 1,923 opened victories from 19 blocks recomputed independently, 0 differences |
+
+Both wallets in the purchase were ours, and the item was placed in the shop for the test. [All results and steps](deploy/TESTNET.md#what-we-ran-on-20-december-2026).
+
+## 7. Project Limitations
+
+- Incomplete features:
+  - A seller is credited inside the game. There are no withdrawals to a wallet yet.
+  - A listing is not reserved while you pay. If it is sold first, your payment stays on your game balance.
+  - Ownership lives in the game database, not on the chain. Zcash has no native game assets.
+- Known issues:
+  - The chest check asks one explorer. The hash can be compared by height in any other testnet explorer or node.
+  - A testnet miner could in theory discard a block to avoid an unwanted result.
+  - A listing disappears when it is paid, so the time of a sale can be compared with transactions on the chain.
+  - Testnet blocks are irregular. The longest wait for a first item in our runs was 219 seconds.
+  - An account is a key in your browser. Copy it in Settings before you clear browser data.
+- Test funds only. This is a prototype, do not use it with real ZEC.
+
+Licensed under [MIT](LICENSE).
