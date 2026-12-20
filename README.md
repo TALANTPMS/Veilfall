@@ -1,5 +1,14 @@
 # Veilfall
 
+## Build Weekend · Quick start for judges
+
+Veilfall is a browser RPG for one to three players. Turn-based auto-battles produce gear that can be equipped or traded. The game separates upgrade coins from its Zcash Testnet marketplace balance.
+
+1. From the exact submission commit, run `python server.py` (Python 3.10+) and open <http://127.0.0.1:8080>.
+2. For a repeatable marketplace rehearsal, run `python demo.py --showcase` and open <http://127.0.0.1:8081> in two browser profiles. Sell an eligible item from one account, buy it from the other, then reload and check the buyer’s inventory. This mode uses **simulated balances; no Zcash is sent**.
+3. Run `python -m unittest discover -v` for the automated checks. See [marketplace QA](MARKET_QA.md) for the recorded two-profile results and known interface gaps.
+4. For a real checkout, use **Zcash Testnet only** and a receiving service that has finished syncing. The game checks the invoice memo and confirmations before crediting its internal balance. The operator can see what is required to credit a receipt; the listing does not show either party’s wallet address. Seller withdrawals to an external wallet are not supported.
+
 **Build Weekend season, faster progress.** Первая победа гарантирует вещь. Вторую зону можно открыть за пять побед.
 
 Пиксельная браузерная RPG для 1–3 человек. Нужен Python 3.10 или новее. Игре достаточно стандартной библиотеки. Сервер запускает один участник.
