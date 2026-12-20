@@ -81,6 +81,17 @@ EQUIPMENT = (
 COSTS = (1000, 2500, 6000, 15000, 35000, 85000, 200000, 500000)
 MAX_PRICE = 1_000_000_000
 MAX_UPGRADE = 10
+# Common gear is useful immediately without multiplying every slot through +10.
+# Indexed by the original stable equipment IDs. Prices and upgrades stay unchanged.
+COMMON_STATS = (
+    (4, 0, 0), (0, 1, 8), (1, 0, 3), (0, 1, 3),
+    (0, 0, 2), (0, 0, 2), (0, 2, 6), (0, 0, 2),
+    (0, 1, 4), (0, 0, 2), (0, 0, 2), (0, 0, 2),
+    (1, 0, 0), (0, 0, 2), (3, 0, 6), (1, 1, 8),
+)
+# Only bottleneck encounters need late adjustments; early zones stay untouched.
+ENCOUNTER_TUNING = {8: (110, 1), 9: (112, 1), 10: (116, 7), 15: (140, 34)}
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS rooms (
@@ -137,11 +148,16 @@ def digest(token):
 def catalog(item):
     slot, kind, skill, attack, armor, hp, name = EQUIPMENT[item["variant"]]
     tier, plus = item["rarity"], item["upgrade"]
-    factor = (1, 2, 3, 5, 8, 12, 18, 26)[tier] + plus
+    if tier == 0:
+        attack, armor, hp = COMMON_STATS[item["variant"]]
+        attack, armor, hp = (n + (n * plus + MAX_UPGRADE - 1) // MAX_UPGRADE for n in (attack, armor, hp))
+    else:
+        factor = (1, 2, 3, 5, 8, 12, 18, 26)[tier] + plus
+        attack, armor, hp = (n * factor for n in (attack, armor, hp))
     base = COSTS[tier] * (5 if slot == "pet" else 1)
     cost = 0 if plus >= MAX_UPGRADE else 10 * (plus + 1) ** 2 * (tier + 1)
     return dict(id=item["id"], slot=slot, kind=kind, name=name, rarity=tier, skill=skill,
-                attack=attack * factor, armor=armor * factor, hp=hp * factor, base=base,
+                attack=attack, armor=armor, hp=hp, base=base,
                 upgrade=plus, cost=cost, equipped=bool(item["equipped"]), listed=bool(item.get("listed")))
 
 
@@ -178,17 +194,34 @@ def new_battle(players, zone, number=1):
     if zone == 2 and len(players) == 1 and number % 2:
         count = 1
     enemies = []
+    hp_percent, extra_attack = ENCOUNTER_TUNING.get(zone, (100, 0))
     for i in range(count):
         kind = types[(number - 1 + i) % len(types)]
         hp = (32 + 8 * (zone - 1)) * (100, 76, 62)[count-1] // 100
         hp = hp * (100 + 50 * (len(players) - 1)) // 100
-        hp *= BOSS_ZONES.get(zone, 1)
+        hp = hp * BOSS_ZONES.get(zone, 1) * hp_percent // 100
         # Every fourth encounter is stronger. The following fight returns to normal.
         hp = hp * (180 if number % 4 == 0 else 100) // 100
         enemies.append(dict(id=f"e{i}", name=MONSTERS[kind], type=kind,
-                            hp=hp, maxHp=hp, shield=0, attack=10 + 5 * (zone - 1) // 2))
+                            hp=hp, maxHp=hp, shield=0, attack=10 + 5 * (zone - 1) // 2 + extra_attack))
     return dict(heroes=heroes, enemies=enemies, turn=heroes[0]["id"], round=1,
                 number=number, last=None, outcome=None)
+
+
+def enemy_threat(enemy, player):
+    """Compare effective hits to fall with that player's hits to win, one on one."""
+    atk = max(1, player["attack"])
+    incoming = max(1, enemy["attack"] - player["armor"])
+    vitality = player["maxHp"]
+    if "shield" in player["skills"]:
+        vitality += vitality // 3
+    to_win = (enemy["maxHp"] + atk - 1) // atk
+    to_fall = (vitality + incoming - 1) // incoming
+    if to_win >= to_fall:
+        return "danger"
+    if to_win * 2 >= to_fall:
+        return "even"
+    return "low"
 
 
 def combat_step(battle, players, at):
@@ -642,6 +675,10 @@ class Game:
         battle = dict(**r["battle"], zone=r["zone"], active=bool(r["active"]),
                       catchingUp=self._behind(r, now), duration=TURN_MS,
                       remaining=max(0, TURN_MS - r["partial"] - fraction))
+        battle["enemies"] = [
+            dict(enemy, level=r["zone"])
+            for enemy in battle["enemies"]
+        ]
         log = self._all("SELECT id,at,text,kind FROM events WHERE player=? ORDER BY id DESC LIMIT 100", pid)
         results = self._all("""SELECT id,at,text,kind FROM events WHERE player=?
                               AND kind IN ('win','loss') ORDER BY id DESC LIMIT 50""", pid)
@@ -657,7 +694,8 @@ class Game:
                 row["me"] = bool(row["me"])
             ranks[key] = rows
         return dict(me=me, items=items, zones=ZONE_INFO, rarities=RARITIES, party=party,
-                    battle=battle, log=log, results=results, market=market, feed=feed, ranks=ranks,
+                    battle=battle, enemyThreats={e["id"]: enemy_threat(e, p) for e in battle["enemies"]},
+                    log=log, results=results, market=market, feed=feed, ranks=ranks,
                     wallet=wallet.info(self, p["id"]))
 
 

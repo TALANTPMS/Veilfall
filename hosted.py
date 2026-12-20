@@ -36,7 +36,7 @@ class HostedGame(server.Game):
 class PostgresStore:
     @contextmanager
     def locked(self):
-        url = os.getenv('VEILFALL_DATABASE_URL')
+        url = os.getenv('VEILFALL_DATABASE_URL') or os.getenv('DATABASE_URL') or os.getenv('POSTGRES_URL')
         if not url:
             raise server.GameError('Хранилище демо не настроено', 503)
         from psycopg import connect

@@ -1,6 +1,6 @@
 [build]
 builder = "DOCKERFILE"
-dockerfilePath = "Dockerfile"
+dockerfilePath = "deploy/railway.Dockerfile"
 
 [deploy]
 healthcheckPath = "/"
