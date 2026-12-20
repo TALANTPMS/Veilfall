@@ -47,8 +47,8 @@ def loot(weights, zone, first, second):
 
 class Beacon:
     """Follows the testnet. Combat never waits for it: without the network victories stay sealed."""
-    def __init__(self, url=EXPLORER, every=3, thread=True, clock=time.monotonic):
-        self.url, self.clock = url, clock
+    def __init__(self, url=EXPLORER, every=3, thread=True, clock=time.monotonic, timeout=8):
+        self.url, self.clock, self.timeout = url, clock, timeout
         self.tip, self.at, self.hashes, self.wanted = None, 0, {}, set()
         self.lock, self.stop = threading.Lock(), threading.Event()
         if thread:
@@ -61,7 +61,7 @@ class Beacon:
 
     def _get(self, path):
         request = urllib.request.Request(self.url + path, headers={"User-Agent": "veilfall"})
-        with urllib.request.urlopen(request, timeout=8) as reply:
+        with urllib.request.urlopen(request, timeout=self.timeout) as reply:
             return json.load(reply)
 
     @staticmethod
