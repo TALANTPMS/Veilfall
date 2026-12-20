@@ -15,3 +15,7 @@
 @keyframes burst{0%{box-shadow:0 0 0 0 #ffe39c}40%{box-shadow:0 0 34px 8px #ffe39c88}100%{box-shadow:none}}
 .reduce .chestArt,.reduce .chestLast.flash{animation:none}@media(prefers-reduced-motion:reduce){.chestArt,.chestLast.flash{animation:none!important}}
 @media(max-width:850px){#chests{grid-template-columns:minmax(0,1fr)}}@media(max-width:430px){.chestLast{flex-wrap:wrap}.chestLast button{margin-left:0;width:100%}}
+.season{grid-column:1/-1;margin:0;font-size:13px;color:#b9bec9}
+#lang{min-width:44px;min-height:40px;font-weight:700}
+.actor.leader>img{transform:scale(1.28);transform-origin:50% 100%;filter:drop-shadow(0 0 10px #ffce54)}
+.actor.leader .tag{color:#ffce54}
