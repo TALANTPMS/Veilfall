@@ -54,14 +54,16 @@
   if(!S.chain){put('chests',`<p class="chainOff">${L('Этот сервер бросает добычу сам: проверить её нельзя. Так работает только демо.','This server rolls loot itself, so it cannot be checked. Only the demo does this.')}</p>`);return}
   remember();
   const sealed=S.chests.filter(c=>!c.hash),opened=S.chests.filter(c=>c.hash);
-  const ready=sealed.find(c=>c.ready),next=sealed.find(c=>!c.ready);
+  const readyQueue=sealed.filter(c=>c.ready);
+  const ready=readyQueue[0],next=sealed.find(c=>!c.ready);
   const last=opened[0],tip=S.chain.tip;
   const left=next?.height?Math.max(0,next.height+S.chain.depth-tip):0;
   const cubes=!ready&&next?.height&&S.chain.online?Array.from({length:6},(_,i)=>next.height+S.chain.depth-5+i).map(h=>`<i class="${h<=tip?'mined':''} ${h===next.height?'key':''}" title="${num(h)}"><b>${h===next.height?art():''}</b><small>${String(h).slice(-3)}</small></i>`).join(''):'';
   let title, hint;
   if(ready){
-   title=L('Сундук готов к открытию','Chest ready to open');
+   title=L(`Сундук №${num(ready.id)} готов к открытию`,`Chest #${num(ready.id)} is ready`);
    hint=wins(ready)+' · '+L(`Блок №${num(ready.height)} подтверждён`,`Block ${num(ready.height)} confirmed`)+(ready.first===1?L(' · Гарантированный предмет',' · Guaranteed item'):'');
+   hint+=' · '+L(`Готово в очереди: ${num(readyQueue.length)}`,`Ready in queue: ${num(readyQueue.length)}`);
   }else if(!sealed.length){
    title=L('Выиграй бой, чтобы получить сундук','Win a fight to earn a chest');
    hint=S.me.wins===0?L('Сундук за первую победу точно содержит предмет.','The chest for your first victory is guaranteed to contain an item.'):L('В следующих сундуках предмет может не выпасть.','Later chests may be empty.');
@@ -85,15 +87,20 @@
   const trigger=document.getElementById('chests')?.querySelector('.openChestBtn');
   if(trigger){trigger.disabled=true;trigger.textContent=L('Открываем…','Opening…')}
   const result=await act('openChest',{chest:id});
-  if(!result){if(trigger){trigger.disabled=false;trigger.textContent=L('Открыть сундук','Open chest')};return}
+  if(!result){
+   if(trigger){trigger.disabled=false;trigger.textContent=L('Открыть сундук','Open chest')}
+   poll();
+   return;
+  }
   const c=result.openedChest??find(id);if(c?.id!==id||!c.hash)return;
   const rewards=loot(c);
   const body=rewards.length
    ?rewards.map(it=>`<div class="chestRewardCard">${itemIcon(it)}<div><strong style="color:${palette[it.rarity]}">${label(it)}</strong><small>${rarity(it)}</small></div></div>`).join('')
    :`<p>${L('В этом сундуке ничего не выпало.','This chest was empty.')}</p>`;
-  popup(L('Сундук Zcash','Zcash chest'),`<div class="chestReveal">
+  popup(L(`Сундук №${num(c.id)} открыт`,`Chest #${num(c.id)} opened`),`<div class="chestReveal">
    <div class="chestScene">${art(rewards.length?'loot':'openEmpty').replace('class="chestArt ','class="chestArt opening ')}</div>
    <div class="chestRevealResult">${body}<small>${L('Блок','Block')} №${num(c.height)}</small>
+    ${S.chests.some(x=>x.ready&&!x.hash)?`<small>${L('В очереди есть другие готовые сундуки.','Other chests are ready in the queue.')}</small>`:''}
     <div class="chestRevealButtons">${btn(rewards.length?'tab:bag':'close',rewards.length?L('В инвентарь','View inventory'):L('Продолжить','Continue'),'gold')}${btn('chest:'+c.id,L('Проверить результат','Verify result'),'link')}</div>
    </div></div>`);
   if(typeof playSfx==='function'){
