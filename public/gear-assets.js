@@ -24,6 +24,9 @@ const wearableOrder = {
  ultra: standardWear,
  unreal: standardWear,
 };
+// In these two sheets the pauldrons are drawn in screen order, opposite their slot IDs.
+const shoulderCells={shoulderL:'shoulderR',shoulderR:'shoulderL'};
+const shoulderFit={shoulderL:[169,69,48,54],shoulderR:[55,68,71,60]};
 const gearFit={
  head:[108,-7,96,78], chest:[88,73,110,108], shoulderL:[169,70,47,45], shoulderR:[55,67,71,58],
  belt:[99,169,89,29], legs:[66,177,166,80], legsL:[150,179,80,79], legsR:[65,178,88,77],
@@ -36,7 +39,9 @@ function fittedGearMarkup(kind, rarity){
  if(!order)return '';
  const image='items-'+wearIds[rarity]+'-wear.webp';
  const fit=(part, cellPart=part, half=0)=>{
-  const i=order.indexOf(cellPart),rect=part==='weapon'&&rarity===3?[224,43,58,156]:gearFit[part];
+  const refitShoulder=rarity<=1&&Object.hasOwn(shoulderCells,part);
+  const i=order.indexOf(refitShoulder?shoulderCells[part]:cellPart);
+  const rect=refitShoulder?shoulderFit[part]:part==='weapon'&&rarity===3?[224,43,58,156]:gearFit[part];
   if(i<0||!rect)return '';
   const [x,y,width,height]=rect;
   const cell=128,sx=i%4*cell+(half===2?64:0),sy=Math.floor(i/4)*cell;
