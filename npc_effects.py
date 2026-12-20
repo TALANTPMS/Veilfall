@@ -56,4 +56,3 @@ def tick_afflictions(hero):
         if state["turns"] <= 0 or not hero["hp"]:
             del effects[kind]
     return notifications
-
