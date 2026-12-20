@@ -116,7 +116,10 @@ class EngineTests(unittest.TestCase):
         self.assertEqual("slug", first["enemies"][0]["type"])
         self.assertEqual("e0", first["turn"])
         self.assertIn("кулаком", first["last"]["text"])
-        self.assertEqual(first["last"]["hits"], [dict(target="e0", damage=12)])
+        [hit] = first["last"]["hits"]
+        self.assertEqual(hit["target"], "e0")
+        self.assertLessEqual(11, hit["damage"])
+        self.assertLessEqual(hit["damage"], 13)
         self.clock.turns(4)
         self.game.close()
         self.game = srv.Game(self.path, self.clock, self.draws)
@@ -134,7 +137,7 @@ class EngineTests(unittest.TestCase):
         next_battle = self.state()["battle"]
         self.assertEqual(next_battle["number"], 2)
         self.assertEqual(next_battle["turn"], "p1")
-        self.assertEqual(next_battle["enemies"][0]["hp"], 32)
+        self.assertIn(next_battle["enemies"][0]["hp"], range(31, 34))
 
     def test_partial_pause_restart(self):
         self.clock.ms += 11999
@@ -247,9 +250,11 @@ class EngineTests(unittest.TestCase):
     def test_persistent_hp_first_loss_and_exact_revive(self):
         self.clock.turns(5)
         win = self.state()
-        self.assertEqual((win["battle"]["outcome"], win["battle"]["heroes"][0]["hp"]), ("win", 38))
+        hp = win["battle"]["heroes"][0]["hp"]
+        self.assertEqual(win["battle"]["outcome"], "win")
+        self.assertIn(hp, range(36, 41))
         self.clock.turns(1)
-        self.assertEqual(self.state()["battle"]["heroes"][0]["hp"], 38)
+        self.assertEqual(self.state()["battle"]["heroes"][0]["hp"], hp)
         self.clock.turns(14)
         death = self.state()
         b = death["battle"]
@@ -339,8 +344,59 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(all(outcome == "win" for outcome, _ in starter + sword))
         self.assertLess(sum(n for _, n in sword), sum(n for _, n in starter))
         self.assertTrue(all(res == "win" for res, _ in streak(9, build(9, early_mix))))
-        for gear, wins in (({}, 0), (common, 30), (common_max, 30), (mix, 40)):
-            self.assertEqual(sum(outcome == "win" for outcome, _ in streak(15, build(15, gear))), wins)
+        finale_wins = [
+            sum(outcome == "win" for outcome, _ in streak(15, build(15, gear)))
+            for gear in ({}, common, common_max, mix)
+        ]
+        self.assertEqual(finale_wins[0], 0)
+        self.assertIn(finale_wins[1], range(25, 31))
+        self.assertLessEqual(finale_wins[1], finale_wins[2])
+        self.assertLess(finale_wins[2], finale_wins[3])
+        self.assertGreaterEqual(finale_wins[3], 34)
+
+    def test_enemy_profiles_and_damage_spread(self):
+        player = dict(srv.stats({"level": 7}, []), id=1, name="Охотник")
+        ordinary_knights = [srv.new_battle([player], 7, n)["enemies"][0]
+                            for n in range(1, 80, 12)]
+        self.assertTrue(all(e["type"] == "knight" for e in ordinary_knights))
+        self.assertGreater(len({e["maxHp"] for e in ordinary_knights}), 1)
+        self.assertGreater(len({e["armor"] for e in ordinary_knights}), 1)
+        self.assertTrue(all(0 < e["armor"] < e["minDamage"] < e["maxDamage"]
+                            for e in ordinary_knights))
+        for group_size in (1, 3):
+            party = [dict(player, id=i+1) for i in range(group_size)]
+            battle = srv.new_battle(party, 7)
+            for actor, base in (("p1", player["attack"]), ("e0", battle["enemies"][0]["attack"])):
+                lo, hi = srv.damage_range(base)
+                values = set()
+                for rnd in range(1, 120):
+                    battle["round"] = rnd
+                    values.add(srv.roll_damage(battle, actor, base))
+                    self.assertEqual(srv.roll_damage(battle, actor, base),
+                                     srv.roll_damage(json.loads(json.dumps(battle)), actor, base))
+                self.assertEqual((min(values), max(values)), (lo, hi))
+            patched = json.loads(json.dumps(battle))
+            patched["enemies"][0]["armor"] = 0
+            live_armor = battle["enemies"][0]["armor"]
+            srv.combat_step(battle, party, 1000)
+            srv.combat_step(patched, party, 1000)
+            self.assertEqual(battle["last"]["hits"][0]["blockedArmor"], live_armor)
+            self.assertEqual(battle["enemies"][0]["hp"]-patched["enemies"][0]["hp"], live_armor)
+
+    def test_legacy_saved_battle_is_compatible(self):
+        with self.game._transaction():
+            r = self.game._room(1)
+            r["battle"].pop("combatSeed")
+            foe = r["battle"]["enemies"][0]
+            for attr in ("armor", "minDamage", "maxDamage"):
+                foe.pop(attr)
+            self.game._save(r)
+        self.clock.turns(1)
+        public = self.state()["battle"]
+        self.assertNotIn("combatSeed", public)
+        foe = public["enemies"][0]
+        self.assertEqual((foe["armor"], foe["minDamage"], foe["maxDamage"]), (0, 10, 10))
+        self.assertEqual(public["last"]["hits"], [dict(target="e0", damage=12)])
 
     def test_enemy_threat_responds_to_stats_without_mutating_party_battle(self):
         before = self.state()

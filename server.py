@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+from zlib import crc32
 
 if __package__:
     from . import wallet
@@ -61,6 +62,15 @@ MONSTERS = {"slug": "Лесной слизень", "hare": "Заяц", "wolf": "
             "frostwolf": "Инейный волк", "relicguard": "Страж акведука",
             "bogbeast": "Болотный зверь", "starwarden": "Звёздный страж",
             "veilwyrm": "Змей Завесы"}
+# HP spread by species (percent around the zone/party baseline), armor as
+# a fraction of its base hit. Soft targets and heavy plates play differently.
+ENEMY_VARIANCE = {
+    "slug": (6, 0), "hare": (10, 0), "wolf": (12, 7), "boar": (14, 15),
+    "bandit": (11, 9), "bear": (16, 9), "knight": (8, 20), "dragon": (7, 13),
+    "frostwolf": (13, 9), "relicguard": (10, 20), "bogbeast": (18, 8),
+    "starwarden": (12, 15), "veilwyrm": (6, 8),
+}
+
 # Slot, variant, ability, attack, armour, health, name. The first 14 variants are ordinary loot.
 EQUIPMENT = (
     ("weapon", "weapon", "cleave", 5, 0, 0, "Клинок бури"),
@@ -201,6 +211,21 @@ def battle_health(battle):
     return {hero["id"]: hero["hp"] for hero in battle.get("heroes", ())}
 
 
+def damage_range(attack):
+    spread = max(1, attack // 10)
+    return max(1, attack - spread), attack + spread
+
+
+def roll_damage(battle, actor_id, base_attack, attack_key=0):
+    # Replayable per-strike rolls: saved battles and offline catch-up must not
+    # depend on poll frequency or consume the separate item-drop RNG.
+    if "combatSeed" not in battle:
+        return base_attack
+    low, high = damage_range(base_attack)
+    seed = f"{battle['combatSeed']}:{battle['round']}:{actor_id}:{attack_key}"
+    return low + crc32(seed.encode()) % (high - low + 1)
+
+
 def new_battle(players, zone, number=1, carry=None, revive_fallen=False):
     heroes = []
     carry = carry or {}
@@ -216,6 +241,8 @@ def new_battle(players, zone, number=1, carry=None, revive_fallen=False):
     count = 1 if (zone == 1 or zone in BOSS_ZONES) else min(3, len(types) + len(players) - 1)
     if zone == 2 and len(players) == 1 and number % 2:
         count = 1
+    seed = ':'.join(str(n) for n in (zone, number, *(p['id'] for p in players)))
+    spawn_rng = random.Random(seed)
     enemies = []
     hp_percent, extra_attack = ENCOUNTER_TUNING.get(zone, (100, 0))
     for i in range(count):
@@ -225,11 +252,20 @@ def new_battle(players, zone, number=1, carry=None, revive_fallen=False):
         hp = hp * BOSS_ZONES.get(zone, 1) * hp_percent // 100
         # Every fourth encounter is stronger. The following fight returns to normal.
         hp = hp * (180 if number % 4 == 0 else 100) // 100
+        spread, protection = ENEMY_VARIANCE[kind]
+        spread_hp = max(1, hp * spread // 100)
+        hp = spawn_rng.randint(max(1, hp - spread_hp), hp + spread_hp)
+        attack = 10 + 5 * (zone - 1) // 2 + extra_attack
+        armor = attack * protection // 100
+        if protection:
+            armor = max(1, armor + spawn_rng.choice((-1, 0, 1)))
+        low, high = damage_range(attack)
         enemies.append(dict(id=f"e{i}", name=MONSTERS[kind], type=kind,
-                            hp=hp, maxHp=hp, shield=0, attack=10 + 5 * (zone - 1) // 2 + extra_attack))
+                            hp=hp, maxHp=hp, shield=0, attack=attack, armor=armor,
+                            minDamage=low, maxDamage=high))
     first = next((hero for hero in heroes if hero["hp"] > 0), heroes[0])
     battle = dict(heroes=heroes, enemies=enemies, turn=first["id"], round=1,
-                  number=number, last=None, outcome=None)
+                  number=number, last=None, outcome=None, combatSeed=seed)
     if any(hero["hp"] == 0 for hero in heroes):
         battle["reviveTurns"] = REVIVE_TURNS
     return battle
@@ -237,7 +273,7 @@ def new_battle(players, zone, number=1, carry=None, revive_fallen=False):
 
 def enemy_threat(enemy, player):
     """Compare effective hits to fall with that player's hits to win, one on one."""
-    atk = max(1, player["attack"])
+    atk = max(1, player["attack"] - enemy.get("armor", 0))
     incoming = max(1, enemy["attack"] - player["armor"])
     vitality = player["maxHp"]
     if "shield" in player["skills"]:
@@ -265,10 +301,17 @@ def combat_step(battle, players, at):
             targets = targets[:1]
         hits = []
         for i, target in enumerate(targets):
-            damage = min(target["hp"], p["attack"] if not i else max(1, p["attack"] * 7 // 10))
+            base = p["attack"] if not i else max(1, p["attack"] * 7 // 10)
+            raw = roll_damage(battle, a["id"], base, i)
+            blocked = min(target.get("armor", 0), raw - 1)
+            damage = min(target["hp"], raw - blocked)
             target["hp"] -= damage
-            impacts.append(dict(target=target["id"], damage=damage))
-            hits.append(f"{target['name']} −{damage}" + (" (повержен)" if not target["hp"] else ""))
+            impact = dict(target=target["id"], damage=damage)
+            if blocked:
+                impact["blockedArmor"] = blocked
+            impacts.append(impact)
+            suffix = f" (броня −{blocked})" if blocked else ""
+            hits.append(f"{target['name']} −{damage}" + suffix + (" (повержен)" if not target["hp"] else ""))
         verb = "Удар мечом" if "cleave" in p["skills"] else "Удар кулаком"
         if len(hits) > 1:
             verb = "Круговой удар"
@@ -278,7 +321,7 @@ def combat_step(battle, players, at):
         target_i = living[(battle["round"] + index - len(heroes) - 1) % len(living)]
         h, p = heroes[target_i], players[target_i]
         targets = [h]
-        damage = max(1, a["attack"] - p["armor"])
+        damage = max(1, roll_damage(battle, a["id"], a["attack"]) - p["armor"])
         blocked = min(h["shield"], damage)
         h["shield"] -= blocked
         damage = min(h["hp"], damage - blocked)
@@ -290,10 +333,17 @@ def combat_step(battle, players, at):
         if not h["hp"]:
             text += " · Герой пал"
         elif "counter" in p["skills"]:
-            retaliation = min(a["hp"], max(1, p["attack"] * 3 // 5))
+            raw = roll_damage(battle, h["id"], max(1, p["attack"] * 3 // 5), f"counter:{a['id']}")
+            blocked_armor = min(a.get("armor", 0), raw - 1)
+            retaliation = min(a["hp"], raw - blocked_armor)
             a["hp"] -= retaliation
-            impacts.append(dict(target=a["id"], damage=retaliation))
+            impact = dict(target=a["id"], damage=retaliation)
+            if blocked_armor:
+                impact["blockedArmor"] = blocked_armor
+            impacts.append(impact)
             text += f" · Контрудар −{retaliation}"
+            if blocked_armor:
+                text += f" (броня −{blocked_armor})"
             if not a["hp"]:
                 text += " (враг повержен)"
     kind = "hit"
@@ -731,8 +781,11 @@ class Game:
                                              remaining=max(0, TURN_MS - r["partial"] - fraction),
                        reviveRemaining=max(0, r["battle"].get("reviveTurns", 0) * TURN_MS
                                            - r["partial"] - fraction))
+        battle.pop("combatSeed", None)
+        me["minDamage"], me["maxDamage"] = damage_range(me["attack"])
         battle["enemies"] = [
-            dict(enemy, level=r["zone"])
+            dict({"armor": 0, "minDamage": enemy["attack"], "maxDamage": enemy["attack"]},
+                 **enemy, level=r["zone"])
             for enemy in battle["enemies"]
         ]
         log = self._all("SELECT id,at,text,kind FROM events WHERE player=? ORDER BY id DESC LIMIT 100", pid)
