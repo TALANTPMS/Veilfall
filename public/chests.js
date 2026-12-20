@@ -55,8 +55,8 @@
   box.innerHTML=`<div class="pair"><span>${L('Первое число','First number')}</span><b>${num(r.first)}</b></div>
    <div class="ruler"><i style="width:${sum/1e4}%"></i><u style="left:${r.first/1e4}%"></u></div>
    <p>${L(`Предмет есть, если число меньше ${num(sum)} из 1 000 000. Здесь: ${text}.`,`There is an item if the number is below ${num(sum)} of 1,000,000. Here: ${text}.`)}</p>
-   <div class="pair"><span>${L('Второе число выбирает вещь','The second number picks the item')}</span><b>${num(r.second)}</b></div>
-   <p class="${ok?'good':'bad'}">${ok?(own?L('Расчёт сходится, но обозреватель не ответил: хеш взят у игры.','The calculation matches, but the explorer did not answer: this hash came from the game.'):L('Сходится. Эту добычу выбрал блок, а не сервер.','It matches. The block chose this loot, not the server.')):L('Не сходится. С таким хешем добыча была бы другой.','It does not match. This hash gives different loot.')}</p>`
+   <div class="pair"><span>${L('Второе число выбирает вещь','The second number picks the item')}</span><b>${num(r.second)}${ok&&it?' · '+it.name:''}</b></div>
+   <p class="${ok?'good':'bad'}">${ok?(own?L('Расчёт сходится, но обозреватель не ответил: хеш взят у игры.','The calculation matches, but the explorer did not answer: this hash came from the game.'):L('Сходится. Эту добычу выбрал блок, а не сервер.','It matches. The block chose this loot, not the server.')):same?L('Не сходится. Блок не мог создать этот предмет.','It does not match. This block cannot have made this item.'):L('Не сходится. Это не хеш обещанного блока, и числа получаются другие.','It does not match. This is not the hash of the promised block, and the numbers are different.')}</p>`
  }
  globalThis.Chests={draw,dialog,item}
 })();
