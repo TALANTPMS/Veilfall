@@ -27,6 +27,11 @@ const wearableOrder = {
 // In these two sheets the pauldrons are drawn in screen order, opposite their slot IDs.
 const shoulderCells={shoulderL:'shoulderR',shoulderR:'shoulderL'};
 const shoulderFit={shoulderL:[169,69,48,54],shoulderR:[55,68,71,60]};
+// Common greave atlas cells follow screen order. The fitted layers follow the hero's sides.
+const commonLegCells={legsL:'legsR',legsR:'legsL'};
+const commonBodyFit={chest:[78,69,113,108],legsL:[144,176,83,70],legsR:[64,176,86,72]};
+// Remove only the painted interior of the near armhole; the brass rim stays over the arm.
+const commonArmhole='M0 0H512V512H0Z M150 21L155 20 160 22 163 27 164 34 162 42 158 49 152 55 145 59 140 59 136 55 135 49 137 40 140 33 145 26Z';
 const gearFit={
  head:[108,-7,96,78], chest:[88,73,110,108], shoulderL:[169,70,47,45], shoulderR:[55,67,71,58],
  belt:[99,169,89,29], legs:[66,177,166,80], legsL:[150,179,80,79], legsR:[65,178,88,77],
@@ -40,12 +45,15 @@ function fittedGearMarkup(kind, rarity){
  const image='items-'+wearIds[rarity]+'-wear.webp';
  const fit=(part, cellPart=part, half=0)=>{
   const refitShoulder=rarity<=1&&Object.hasOwn(shoulderCells,part);
-  const i=order.indexOf(refitShoulder?shoulderCells[part]:cellPart);
-  const rect=refitShoulder?shoulderFit[part]:part==='weapon'&&rarity===3?[224,43,58,156]:gearFit[part];
+  const commonFit=rarity===0&&Object.hasOwn(commonBodyFit,part);
+  const atlasCell=refitShoulder?shoulderCells[part]:commonFit&&Object.hasOwn(commonLegCells,part)?commonLegCells[part]:cellPart;
+  const i=order.indexOf(atlasCell);
+  const rect=refitShoulder?shoulderFit[part]:commonFit?commonBodyFit[part]:part==='weapon'&&rarity===3?[224,43,58,156]:gearFit[part];
   if(i<0||!rect)return '';
   const [x,y,width,height]=rect;
   const cell=128,sx=i%4*cell+(half===2?64:0),sy=Math.floor(i/4)*cell;
-  const svg='<svg x="'+x+'" y="'+y+'" width="'+width+'" height="'+height+'" viewBox="'+sx+' '+sy+' '+(half?64:128)+' 128" preserveAspectRatio="none" overflow="hidden"><image href="'+image+'" width="512" height="512" style="image-rendering:pixelated"/></svg>';
+  const mask=rarity===0&&part==='chest'?';clip-path:path(evenodd,&quot;'+commonArmhole+'&quot;)':'';
+  const svg='<svg x="'+x+'" y="'+y+'" width="'+width+'" height="'+height+'" viewBox="'+sx+' '+sy+' '+(half?64:128)+' 128" preserveAspectRatio="none" overflow="hidden"><image href="'+image+'" width="512" height="512" style="image-rendering:pixelated'+mask+'"/></svg>';
   if(part==='bootR')return '<g transform="translate(' +(2*x+width)+' 0) scale(-1 1)">'+svg+'</g>';
   if(part==='dagger')return '<g transform="rotate(180 '+(x+width/2)+' '+(y+height/2)+')">'+svg+'</g>';
   return svg;
