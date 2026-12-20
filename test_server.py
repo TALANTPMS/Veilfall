@@ -73,6 +73,43 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.state()["me"]["zats"], 0)
         self.assertEqual(self.state()["items"], [])
 
+    def test_public_qa_filter_requires_creation_evidence(self):
+        entries = (
+            ("PreviewQA123456", 1797758049000, True),
+            ("ReviveQA123456", 1797760191585, True),
+            ("TestnetQA123456", 1797762113831, True),
+            ("PreviewQA234567", 1797758041000, False),
+            ("ReviveQA234567", 1797760199585, False),
+            ("TestnetQA12345", 1797762113831, False),
+            ("previewqa345678", 1797758049000, False),
+            ("PartyQA123456", 1797758049000, False),
+            ("BalanceQA123456", 1797758049000, False),
+            ("Normal player", 1797758049000, False),
+            ("PreviewQA456789", 1797758040000, False),
+            ("ReviveQA456789", 1797760191585, False),
+        )
+        tokens = {}
+        for name, created, _ in entries:
+            self.clock.ms = created
+            login = self.game.login(name)
+            tokens[name] = login["token"]
+            pid = login["state"]["me"]["id"]
+            if name == "PreviewQA456789":
+                self.game._event(pid, 1797758049000, "info", srv.HUNT_STARTED)
+            if name == "ReviveQA456789":
+                self.game.db.execute("DELETE FROM events WHERE player=?", (pid,))
+                self.game._event(pid, created, "hit", "Not a creation event")
+            self.game.db.execute("INSERT INTO feed(name,item,rarity,at) VALUES(?,?,0,?)",
+                                 (name, "Fixture", created))
+        view = self.state(tokens["Normal player"])
+        expected = {name for name, _, hidden in entries if not hidden}
+        self.assertEqual({row["name"] for row in view["feed"]}, expected)
+        for board in view["ranks"].values():
+            self.assertEqual({row["name"] for row in board}, expected | {self.state()["me"]["name"]})
+        self.assertEqual(self.state(tokens["TestnetQA123456"])["me"]["name"], "TestnetQA123456")
+        self.assertEqual(len(self.game._all("SELECT * FROM feed")), len(entries))
+        self.assertEqual(len(self.game._all("SELECT id FROM players")), len(entries) + 1)
+
     def test_first_fight_and_closure(self):
         self.clock.turns(1)
         first = self.state()["battle"]

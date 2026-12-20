@@ -57,19 +57,138 @@ const layers={
  dagger:'M246 161L265 72 278 56 280 86 263 163Z|M257 147L274 77 270 106ZM234 141L253 146 282 149 281 159 257 154 236 154Z',
  enchant:'M7 195L2 165 14 177 16 147 25 164 33 139 38 172 54 155 52 177 66 171 57 201 45 220 15 218Z|M7 169L14 185 8 192 3 181ZM23 206L32 190 42 204 32 214ZM6 128L13 111 19 128 12 138ZM52 224L61 205 70 222 61 234Z'
 }
+
+/* Fitted Common set: flat color steps and selective edge highlights stay
+ * readable on a 100px battle sprite. All coordinates are in body.webp space. */
+const commonMetal={
+ ink:'#131b2b', deep:'#1f3351', indigo:'#304c70', blue:'#5179a3', ice:'#8eb9db', gleam:'#d3ebf5',
+ leather:'#33232a', darkLeather:'#211a25', hide:'#583a30', edge:'#a0714d',
+ bronze:'#916040', brass:'#d5a363', lightBrass:'#f6d695', amber:'#db8a2c', amberLit:'#ffca61',
+ rune:'#5aa69d', runeLight:'#a2dac0', woodDark:'#4b3028', wood:'#755239', woodMid:'#946a43', woodLight:'#bb8b56', silver:'#aabdc9', silverLight:'#e4eff0',
+};
+function commonGear(kind){
+ const c=commonMetal;
+ const fill=(d,k)=>'<path d="'+d+'" fill="'+c[k]+'" stroke="none"/>';
+ const edge=(d,k='ink',w=2)=>'<path d="'+d+'" fill="none" stroke="'+c[k]+'" stroke-width="'+w+'" stroke-linecap="round" stroke-linejoin="bevel"/>';
+ const shape=(d,k,w=3)=>'<path d="'+d+'" fill="'+c[k]+'" stroke="'+c.ink+'" stroke-width="'+w+'"/>';
+ const r=(x,y,sz=2.6)=>'<circle cx="'+x+'" cy="'+y+'" r="'+sz+'" fill="'+c.bronze+'" stroke="'+c.ink+'" stroke-width="1"/><circle cx="'+(x-.4)+'" cy="'+(y-.7)+'" r="'+sz*.52+'" fill="'+c.lightBrass+'" stroke="none"/>';
+ const f=(points,sz)=>points.map(([x,y])=>r(x,y,sz)).join('');
+ switch(kind){
+ case 'head':return shape('M120 49L118 33 121 22 132 15 151 10 171 12 185 22 190 32 187 38 168 36 155 43 150 51 148 62 135 62 125 55Z','deep')
+  +fill('M121 34L125 23 139 17 151 14 167 16 181 25 165 24 148 30 136 37 128 43Z','blue')
+  +fill('M126 24L141 16 153 15 165 17 149 20 139 25 133 31 125 34Z','ice')
+  +fill('M134 44L149 34 165 28 183 28 189 33 183 38 166 35 151 41 141 49 149 52 147 58 137 58Z','indigo')
+  +edge('M128 39L145 28 164 22 176 25','gleam',2)+edge('M151 40L166 34 183 35','brass',2)+f([[135,47],[143,40]],2.2);
+ case 'chest':return shape('M91 83L112 73 126 81 149 87 166 77 180 77 193 91 197 110 184 124 177 148 176 167 164 175 141 180 108 172 108 154 103 136 91 126 88 105Z','deep')
+  +fill('M93 86L111 77 132 88 146 94 145 119 136 126 111 121 96 114 91 103Z','blue')
+  +fill('M96 88L111 79 134 90 140 100 126 102 108 97Z','ice')
+  +fill('M150 94L167 82 181 81 191 92 193 104 180 117 154 123 151 118Z','blue')
+  +fill('M153 96L170 85 180 85 188 94 181 98 160 104Z','ice')
+  +fill('M105 122L138 131 149 125 176 120 174 135 148 144 106 135ZM110 139L148 148 173 140 170 154 147 163 110 154ZM112 158L147 167 170 160 165 170 142 176 113 167Z','indigo')
+  +fill('M109 125L137 133 144 129 155 129 171 124 169 129 147 139 111 132ZM114 142L147 151 169 144 168 149 146 157 114 149ZM116 161L145 169 165 164 146 174 117 166Z','blue')
+  +edge('M98 89L111 81 126 88M157 95L172 86 180 87M113 128L137 135M116 145L136 152','gleam',1.6)
+  +edge('M92 111L106 120M190 109L177 121','brass',2.2)+f([[102,116],[112,121],[158,122],[181,115],[116,162],[162,161]],2.3);
+ case 'shoulderL':return shape('M169 81L175 72 187 71 200 76 210 88 213 105 207 113 201 108 194 110 187 102 182 98 173 94Z','deep')
+  +fill('M174 81L181 74 192 75 204 84 209 95 203 94 193 88 182 87Z','blue')
+  +fill('M177 81L184 76 192 77 200 82 193 82 185 83Z','ice')
+  +fill('M185 89L195 90 206 98 208 105 201 103 194 106 187 98Z','indigo')
+  +edge('M179 80L188 77 197 80','gleam',1.8)+edge('M191 93L203 99','blue',1.8)+f([[177,90],[204,105]],2.3);
+ case 'shoulderR':return shape('M58 104L60 92 66 82 81 72 100 69 116 75 124 84 118 95 108 99 100 115 89 121 79 116 67 126 57 124Z','deep')
+  +fill('M61 105L66 92 79 81 98 74 112 77 119 84 111 90 96 89 79 98 67 110Z','blue')
+  +fill('M69 92L84 81 99 76 108 79 94 84 82 92 70 101Z','ice')
+  +fill('M65 115L79 105 100 95 111 96 103 104 96 112 85 113 77 119 62 121Z','indigo')
+  +edge('M74 89L87 81 100 77M69 104L79 97 95 90','gleam',1.8)+edge('M63 120L79 112 90 110','blue',2)+f([[66,116],[98,106],[114,86]],2.2);
+ case 'belt':return shape('M104 171L126 176 146 176 171 172 184 175 187 187 177 194 148 199 116 194 101 187Z','leather')
+  +fill('M104 176L124 181 146 182 168 177 184 177 182 184 167 188 145 190 122 188 105 184Z','hide')
+  +edge('M107 178L126 183M169 181L181 179','edge',1.8)+edge('M109 186L127 191M165 190L181 185','edge',1.1)
+  +shape('M135 175L153 175 161 179 161 190 153 195 137 194 131 188 132 180Z','brass',2)
+  +shape('M138 180L152 180 155 183 155 188 151 190 139 189 136 186Z','hide',1.5)
+  +edge('M136 186L148 185','lightBrass',2)+f([[118,185],[124,186],[171,184],[177,183]],1.7);
+ case 'legs':return shape('M103 177L121 180 147 183 172 178 185 182 207 197 229 229 217 237 191 247 174 255 159 245 151 222 137 224 121 246 107 252 94 246 74 242 65 245 76 216 89 193Z','indigo')
+  +fill('M101 187L123 187 140 193 132 201 121 229 108 243 91 240 75 238 85 215Z','deep')
+  +fill('M101 192L119 191 127 198 117 224 104 238 86 234 91 219Z','blue')
+  +fill('M155 194L173 185 188 190 202 201 216 224 202 233 180 244 165 239 157 224Z','deep')
+  +fill('M161 197L178 190 192 197 207 217 200 227 179 235 168 231 162 218Z','blue')
+  +fill('M99 198L118 196 114 203 91 224 92 215ZM170 198L178 195 190 201 200 215 187 211Z','ice')
+  +edge('M133 194L132 210 120 232M152 191L152 217 160 238M87 230L104 234M178 232L200 222','deep',2)
+  +edge('M102 197L112 195M171 198L178 196M177 229L190 222','gleam',1.4)+f([[91,227],[104,233],[176,229],[195,222]],2.1);
+ case 'knees':return shape('M66 244L79 238 91 239 103 247 103 260 96 273 82 282 69 277 61 268 60 257ZM196 246L210 238 223 238 235 245 243 257 241 272 229 283 213 283 204 275 196 263Z','deep')
+  +fill('M64 254L72 246 82 243 92 246 98 253 93 266 82 275 72 269 66 264ZM201 253L213 245 226 245 236 254 236 267 226 275 215 274 206 267Z','blue')
+  +fill('M69 251L81 245 91 248 82 251 72 261ZM207 251L217 247 226 247 232 254 222 251 214 255Z','ice')
+  +edge('M64 266L76 271 84 278M205 268L214 272 224 276','indigo',3)
+  +edge('M72 251L81 247M211 251L220 248','gleam',1.8)+f([[71,265],[92,255],[211,266],[232,258]],2.2);
+ case 'bootL':return shape('M207 282L222 285 240 282 245 287 244 313 242 334 244 356 253 368 270 373 285 382 288 390 283 395 215 396 208 391 209 377 215 354 213 333 208 312 203 298Z','darkLeather')
+  +fill('M209 290L225 295 239 290 238 306 233 322 231 342 234 360 225 373 216 376 219 353 218 334 212 312Z','hide')
+  +fill('M214 315L226 320 238 313 236 324 228 332 217 329ZM215 347L227 350 239 345 241 355 232 360 218 359Z','leather')
+  +fill('M232 382L245 374 257 371 272 376 285 384 284 389 265 391 242 391 226 389Z','blue')
+  +fill('M238 384L250 376 257 374 269 378 280 384 268 388 246 388Z','ice')
+  +edge('M209 291L224 296 239 290M215 315L225 319 237 315M216 348L226 352 237 349','edge',2)
+  +edge('M214 390L234 394 282 391M242 384L254 377 268 380','gleam',1.5)
+  +f([[215,292],[233,293],[225,321],[225,352],[244,387]],2);
+ case 'bootR':return shape('M40 293L52 279 66 275 80 282 81 291 73 313 61 328 48 344 37 363 34 374 42 386 41 395 36 399 3 399 1 391 6 378 15 363 24 339 31 314Z','darkLeather')
+  +fill('M44 296L53 283 65 280 76 286 72 301 64 313 49 331 39 352 30 367 17 373 27 346 34 321Z','hide')
+  +fill('M36 310L49 317 64 314 60 323 48 329 31 321ZM23 346L35 347 46 341 41 353 33 358 19 354Z','leather')
+  +fill('M6 384L16 374 26 373 36 379 41 388 36 394 5 395 4 390Z','blue')
+  +fill('M8 386L17 378 26 377 35 383 37 388 29 391 9 392Z','ice')
+  +edge('M42 293L53 284 66 282 73 287M35 314L48 322 61 318M23 349L34 352 42 348','edge',2)
+  +edge('M8 390L18 380 25 379 33 384M5 396L34 396','gleam',1.5)+f([[52,287],[68,287],[49,322],[33,351],[15,388]],2);
+ case 'decor':return edge('M119 57L119 70 130 83 143 99 151 95 160 80 166 67','ink',3.2)
+  +edge('M119 57L120 69 131 82 143 96 151 93 160 79 166 67','bronze',1.7)
+  +edge('M121 70L134 86M153 90L161 77','brass',1.15)
+  +shape('M142 96L146 93 150 96 150 100 156 106 153 113 146 117 139 112 136 106 141 101Z','brass',2)
+  +fill('M145 101L151 105 151 110 146 113 142 109 142 105Z','amber')
+  +fill('M144 104L147 103 149 106 146 109 143 108Z','amberLit');
+ case 'weapon':return shape('M25 188L36 151 54 100 71 50 87 28 88 53 74 93 58 133 47 163 37 194Z','deep')
+  +fill('M37 151L57 101 74 52 85 34 84 53 68 94 55 131 43 156Z','blue')
+  +fill('M41 148L61 95 77 50 85 34 79 55 65 98 48 143Z','ice')
+  +edge('M43 148L64 92 81 45','gleam',2.4)
+  +shape('M23 151L31 149 45 159 61 157 66 161 64 168 47 167 38 164 25 160 19 157Z','brass',2.4)
+  +shape('M34 164L45 167 39 184 32 183 31 179Z','hide',1.8)
+  +edge('M34 169L43 172M33 174L41 177','edge',1.3)
+  +shape('M29 182L39 184 39 189 35 193 27 190 26 186Z','bronze',2)
+  +r(43,163,2.9);
+ case 'dagger':return shape('M240 167L249 153 254 127 267 99 281 81 283 98 275 125 261 154 256 171Z','deep')
+  +fill('M251 155L260 126 272 100 281 86 277 106 263 137 256 156Z','ice')
+  +fill('M260 132L272 103 279 91 274 110 262 135Z','gleam')
+  +shape('M237 152L245 152 254 157 267 155 273 160 269 164 255 164 244 160 236 160Z','brass',2.2)
+  +shape('M247 163L256 165 252 175 249 178 241 175 243 170Z','leather',1.8)
+  +edge('M244 169L251 172','edge',1.5)+r(253,160,2.7);
+ case 'shield':return shape('M206 142L218 130 233 124 250 121 268 126 282 137 289 153 288 174 280 190 266 202 247 209 228 206 213 195 204 180 201 161Z','deep',4)
+  +shape('M209 146L221 134 235 128 250 125 266 130 279 141 285 154 284 172 276 188 263 199 247 205 230 202 216 192 208 179 205 161Z','brass',2)
+  +shape('M214 147L224 137 236 132 250 130 264 134 275 143 280 155 279 170 271 186 259 194 246 200 231 197 220 188 212 176 210 160Z','wood',2.5)
+  +fill('M214 149L226 138 233 135 234 193 224 187 215 175 213 161ZM239 133L249 131 250 197 245 199 237 195ZM257 132L264 135 269 139 268 187 258 194Z','woodMid')
+  +edge('M235 135L236 195M252 132L253 196M269 140L269 186','woodDark',1.4)
+  +edge('M218 153L218 169M224 145L225 181M241 140L242 157M258 177L258 190','woodLight',1.1)
+  +shape('M242 133L251 131 253 139 252 150 254 157 263 160 274 156 279 158 279 165 273 170 262 167 254 170 251 181 253 191 248 199 241 199 239 191 243 181 243 171 232 168 218 173 213 170 212 164 219 160 232 163 242 160 245 151 244 141Z','brass',1.8)
+  +edge('M248 135L247 151M220 165L232 165M262 164L274 160M246 181L244 194','lightBrass',1.35)
+  +shape('M234 158L243 151 254 152 262 158 265 167 261 176 252 181 241 180 234 174 231 166Z','indigo',2.4)
+  +fill('M236 159L243 154 253 155 259 160 261 166 257 174 250 178 242 177 237 173 235 166Z','silver')
+  +fill('M237 163L242 158 248 157 253 158 248 162 242 169 237 168Z','silverLight')
+  +fill('M251 164L258 163 260 168 255 174 248 177 244 175Z','blue')
+  +edge('M212 148L221 138 232 132M253 126L264 130 275 140','lightBrass',1.55)
+  +f([[218,140],[236,130],[263,133],[279,149],[281,171],[268,191],[247,201],[224,194],[209,176],[207,155]],2.2);
+ case 'enchant':return shape('M25 177L36 175 50 181 49 187 43 189 31 186 23 185Z','darkLeather',2.5)
+  +fill('M25 178L36 177 47 182 45 184 36 181 26 182Z','rune')
+  +shape('M35 174L42 172 48 176 45 182 39 184 34 179Z','indigo',1.8)
+  +edge('M39 175L43 177 40 180 38 179','runeLight',1.5)+r(30,182,1.5)+r(44,184,1.5);
+ default:return '';
+ }
+}
 const metals = document.createElementNS("http://www.w3.org/2000/svg","svg");
 metals.style.cssText='position:absolute;width:0;height:0;pointer-events:none';
 metals.innerHTML='<defs>'+palette.map((c,i)=>'<linearGradient id="tier'+i+'" x1="0%" y1="0%" x2="70%" y2="100%"><stop stop-color="#fff6cd"/><stop offset="28%" stop-color="'+c+'"/><stop offset="47%" stop-color="#fbfaff"/><stop offset="49%" stop-color="'+c+'"/><stop offset="80%" stop-color="'+c+'"/><stop offset="100%" stop-color="#253052"/></linearGradient>').join('')+'</defs>';
 document.body.append(metals);
 function figure(gear=[],portrait=false){
  const obj=Object.fromEntries(gear.map(it=>[it.kind,it]));
- const paths=Object.entries(layers).map(([k,ps])=>{
+ const paths=Object.entries({...layers,shield:''}).map(([k,ps])=>{
   const it=obj[k]; if(!it)return '';
+  if(it.rarity===0)return '<g data-gear="'+k+'" data-fitted="common">'+commonGear(k)+'</g>';
+  if(!ps)return '';
   const c=palette[it.rarity],pieces=ps.split('|');
   return '<g data-gear="'+k+'" class="'+(k==='enchant'?'aura':it.upgrade>0||it.rarity>=3?'shine':'')+'" style="color:'+c+'"><path d="'+pieces[0]+'" fill="'+(k==='enchant'?'#47c9ef88':'#27314d')+'"/><path d="'+pieces[1]+'" fill="url(#tier'+it.rarity+')" stroke-width="2"/><path d="'+pieces[1]+'" fill="none" stroke="#fff9c8" stroke-width="1.2"/></g>'
  }).join('');
  let pet=gear.find(x=>x.slot==='pet');
- return '<div class="figure"><img class="base" alt="" src="body.webp"><svg viewBox="0 0 289 400" stroke="#111426" stroke-width="4" stroke-linejoin="bevel">'+paths+'</svg>'+(obj.shield?'<img class="buckler" src="shield.webp" alt="">':'')+(pet&&!portrait?'<img class="companion '+pet.kind+'" src="'+pet.kind+'.webp" alt="">':'')+'</div>'
+ return '<div class="figure"><img class="base" alt="" src="body.webp"><svg viewBox="0 0 289 400" stroke="#111426" stroke-width="4" stroke-linejoin="bevel">'+paths+'</svg>'+(obj.shield&&obj.shield.rarity!==0?'<img class="buckler" src="shield.webp" alt="">':'')+(pet&&!portrait?'<img class="companion '+pet.kind+'" src="'+pet.kind+'.webp" alt="">':'')+'</div>'
 }
 
 // Integer transforms for hand-authored sprite cels. The original lit pixels
@@ -132,11 +251,12 @@ function heroPose(source){
  const core=board.part('core',heroSlices.core);
  const front=board.part('front',heroSlices.front),frontFore=board.part('frontFore',heroSlices.frontFore,front);
  const sword=poseSvg('g',{},board.root);
- const attach={legs,knees:legs,bootL:legs,bootR:legs,shoulderL:front,shoulderR:rear,weapon:sword,dagger:frontFore,enchant:sword};
+ const attach={legs,knees:legs,bootL:legs,bootR:legs,shoulderL:front,shoulderR:rear,weapon:sword,dagger:frontFore,shield:frontFore,enchant:sword};
  for(const layer of gear.children){
   const copy=layer.cloneNode(true);
   copy.setAttribute('stroke','#111426');copy.setAttribute('stroke-width','4');copy.setAttribute('stroke-linejoin','bevel');
-  (attach[layer.dataset.gear]||core).append(copy);
+  const mount=layer.dataset.gear==='enchant'&&layer.dataset.fitted==='common'?rearFore:attach[layer.dataset.gear]||core;
+  mount.append(copy);
  }
  if(shield)poseSvg('image',{href:shield.getAttribute('src'),x:188,y:100,width:121,height:159},frontFore);
  const equipped=gear.querySelector('[data-gear=weapon]')?'weapon':gear.querySelector('[data-gear=dagger]')?'dagger':'fist';
@@ -150,7 +270,8 @@ function heroPose(source){
   // Wrist leads the blade independently of elbow rotation; the hilt stays in the fist.
   const bladeFacing=[-25,-29,44,85,95,23,0][i];
   const wrist=bladeFacing-torso-back-backElbow;
-  sword.setAttribute('transform',stance+` rotate(${back} 87 91) rotate(${backElbow} 53 136) rotate(${wrist} 38 182) translate(0 ${i===6?0:29})`);
+  const fitted=sword.querySelector('[data-fitted=common]');
+  sword.setAttribute('transform',stance+` rotate(${back} 87 91) rotate(${backElbow} 53 136) rotate(${wrist} 38 182) translate(0 ${i===6||fitted?0:29})`);
   front.setAttribute('transform',stance+` rotate(${arm} 195 96)`);
   frontFore.setAttribute('transform',`rotate(${elbow} 209 139)`);
  };

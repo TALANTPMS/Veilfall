@@ -132,6 +132,16 @@ CREATE INDEX IF NOT EXISTS drops_by_time ON feed(at DESC,id DESC);
 """
 
 
+# Confirmed old QA logins only; require exact case, six ASCII digits,
+# and original creation evidence within a 15-second window. Fail open.
+QA_ANCHORS = (
+    ("PreviewQA", 1797758049000),
+    ("ReviveQA", 1797760191585),
+    ("TestnetQA", 1797762113831),
+)
+HUNT_STARTED = "Лесная опушка · Охота началась"
+
+
 class GameError(Exception):
     def __init__(self, message, status=400):
         self.status = status
@@ -394,7 +404,7 @@ class Game:
                                   (name, key, digest(token), room)).lastrowid
             r = self._room(room)
             r["leader"] = pid
-            self._restart(r, now, "Лесная опушка · Охота началась")
+            self._restart(r, now, HUNT_STARTED)
             return dict(token=token, state=self._snapshot(pid, r, now))
 
     def _drop(self, p, zone, at):
@@ -682,6 +692,19 @@ class Game:
     def _behind(r, now):
         return bool(r["active"] and now - r["updated"] + r["partial"] >= TURN_MS)
 
+    def _public_qa_names(self):
+        # No mutations: even hidden QA accounts retain their own inventory and log.
+        checks, params = [], []
+        for prefix, timestamp in QA_ANCHORS:
+            checks.append("(p.name GLOB ? AND e.at >= ? AND e.at < ?)")
+            params.extend((prefix + "[0-9]" * 6, timestamp - 7500, timestamp + 7500))
+        if not checks:
+            return ()
+        where = " OR ".join(checks)
+        return tuple(r["name"] for r in self._all(f"""SELECT p.name FROM players p
+            JOIN events e ON e.id = (SELECT id FROM events WHERE player=p.id ORDER BY id LIMIT 1)
+            WHERE ({where}) AND e.kind='info' AND e.text=?""", *params, HUNT_STARTED))
+
     def _snapshot(self, pid, r, now):
         players = self._players(r["id"])
         p = next(m for m in players if m["id"] == pid)
@@ -715,14 +738,19 @@ class Game:
         log = self._all("SELECT id,at,text,kind FROM events WHERE player=? ORDER BY id DESC LIMIT 100", pid)
         results = self._all("""SELECT id,at,text,kind FROM events WHERE player=?
                               AND kind IN ('win','loss') ORDER BY id DESC LIMIT 50""", pid)
-        feed = self._all("SELECT * FROM feed ORDER BY at DESC,id DESC LIMIT 30")
+        hidden = self._public_qa_names()
+        placeholders = ",".join("?" for _ in hidden)
+        feed_where = f"WHERE name NOT IN ({placeholders})" if hidden else ""
+        ranks_where = f"WHERE p.name NOT IN ({placeholders})" if hidden else ""
+        feed = self._all(f"SELECT * FROM feed {feed_where} ORDER BY at DESC,id DESC LIMIT 30", *hidden)
         ranks = {}
         for key, expr in (("seconds", "(elapsed+active*MAX(0,?-updated))/1000"),
                           ("spent", "spent"), ("power", "power")):
             args = (pid, now) if key == "seconds" else (pid,)
             rows = self._all(f"""SELECT p.name,p.id=? AS me,{expr} AS value
                                  FROM players p JOIN rooms r ON r.id=p.room
-                                 ORDER BY value DESC,p.id LIMIT 100""", *args)
+                                 {ranks_where}
+                                 ORDER BY value DESC,p.id LIMIT 100""", *args, *hidden)
             for row in rows:
                 row["me"] = bool(row["me"])
             ranks[key] = rows

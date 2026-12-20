@@ -174,8 +174,17 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden){prior='';
 function rarity(it){
  return `<span class="rarity" style="color:${palette[it.rarity]}">${S.rarities[it.rarity]}</span>`
 }
+const COMMON_ITEM_ATLAS=['weapon','shield','dagger','head','shoulderL','shoulderR','chest','belt','legs','knees','bootL','bootR','enchant','decor','hawk','hound'];
+function atlasIcon(it){
+ if(it.rarity!==0)return '';
+ const i=COMMON_ITEM_ATLAS.indexOf(it.kind);
+ if(i<0)return '';
+ const xy=['0%','33.333333%','66.666667%','100%'];
+ return `<span class="gearSprite" aria-hidden="true" style="--gear-x:${xy[i%4]};--gear-y:${xy[Math.floor(i/4)]}"></span>`
+}
 function itemIcon(it){
- return `<div class="itemIcon ${it.rarity>=2||it.upgrade?'shine':''}" style="color:${palette[it.rarity]}">${it.slot==='pet'||it.kind==='shield'?`<img src="${it.kind}.webp" alt="">`:I(it.kind,30)}</div>`
+ const icon=atlasIcon(it)||(it.slot==='pet'||it.kind==='shield'?`<img src="${it.kind}.webp" alt="">`:I(it.kind,30));
+ return `<div class="itemIcon ${it.rarity>=2||it.upgrade?'shine':''}" style="color:${palette[it.rarity]}">${icon}</div>`
 }
 function label(it){return it.name+(it.upgrade?' +'+it.upgrade:'')}
 function itemRow(it,lot){
@@ -187,7 +196,7 @@ function bag(){
  <div class="bagGrid"><div class="panel"><div class="cap">${heading(m.name,'head')}<strong>Ур. ${m.level}</strong></div>
  <div class="dress"><div class="doll">${figure(mine().gear)}</div>
  <div class="equipment">${Object.entries(slots).map(([key,v])=>{
-  let it=equipped(key);return btn(it?'item:'+it.id:'slot:'+key,`<span style="color:${it?palette[it.rarity]:''}">${I(it?.kind||key,21)}</span><span>${v}${it?`<b style="color:${palette[it.rarity]}">${label(it)}</b>`:''}</span>`,key===slot?'focus':'')
+  let it=equipped(key);return btn(it?'item:'+it.id:'slot:'+key,`<span class="slotIcon" style="color:${it?palette[it.rarity]:''}">${(it&&atlasIcon(it))||I(it?.kind||key,21)}</span><span>${v}${it?`<b style="color:${palette[it.rarity]}">${label(it)}</b>`:''}</span>`,key===slot?'focus':'')
  }).join('')}</div></div>
  <div class="attributes">${stat('weapon','Атака '+m.attack)}${stat('shield','Броня '+m.armor)}${stat('heart','HP '+m.maxHp)}</div>
  <div class="caps">${[m.skills.includes('cleave')?'Меч':'Кулаки',...m.skills.map(s=>skills[s])].join(' · ')}</div></div>
