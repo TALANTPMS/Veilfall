@@ -1,4 +1,5 @@
 """Chests are sealed to a block that does not exist yet and opened by its hash."""
+from contextlib import closing
 import hashlib
 import json
 import tempfile
@@ -77,7 +78,7 @@ class Chests(unittest.TestCase):
             self.assertEqual(len(state["items"]), state["me"]["wins"])
             for item in state["items"]:
                 proof = item["proof"]
-                weights = server.drop_weights(proof["zone"], proof["win"])
+                weights = server.drop_weights(proof["zone"], proof["win"], proof["lootVersion"])
                 again = veil.loot(weights, proof["zone"], *veil.rolls(
                     self.beacon.of(proof["height"]), proof["hero"], proof["win"], proof["zone"]))
                 self.assertEqual(again, [item["rarity"], item["variant"]])
@@ -85,6 +86,28 @@ class Chests(unittest.TestCase):
         for changed in (("aa" + "ab" * 31, 7, 41, 3), ("ab" * 32, 8, 41, 3),
                         ("ab" * 32, 7, 42, 3), ("ab" * 32, 7, 41, 4)):
             self.assertNotEqual(veil.rolls(*changed), original)
+
+    def test_migrated_rows_keep_original_odds_and_new_wins_get_new_odds(self):
+        pid = self.game._auth(self.token)["id"]
+        self.game.db.execute("ALTER TABLE chests DROP COLUMN loot_version")
+        self.game.db.execute("ALTER TABLE proofs DROP COLUMN loot_version")
+        self.game.db.execute("INSERT INTO chests(player,first,last,zone,height) VALUES(?,?,?,?,?)",
+                             (pid, 2, 2, 1, 103))
+        image = self.game.db.serialize()
+        with closing(server.Game(
+            ":memory:", clock=lambda: self.now, snapshot=image, beacon=self.beacon
+        )) as after:
+            after._seal(dict(id=pid, wins=3), 1)
+            rows = after._all("SELECT * FROM chests WHERE player=? ORDER BY id", pid)
+            self.assertEqual([(r["first"], r["last"], r["loot_version"]) for r in rows],
+                             [(2, 2, 1), (3, 3, 2)])
+            self.beacon.tip += 4
+            with patch.object(veil, "rolls", return_value=(87000, 0)):
+                result = after.action(self.token, {"action": "openReadyChests"})
+            old, new = result["openedChests"]
+            self.assertEqual((old["lootVersion"], old["items"]), (1, []))
+            self.assertEqual((new["lootVersion"], len(new["items"])), (2, 1))
+            self.assertEqual(result["items"][0]["proof"]["lootVersion"], 2)
 
     def test_every_victory_is_sealed_and_opened_exactly_once(self):
         for _ in range(25):

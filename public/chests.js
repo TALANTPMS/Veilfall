@@ -123,11 +123,12 @@
    if(rewards.length)playSfx('loot',390);
   }
  }
- const chances=p=>p.win===1?S.chain.firstChances:S.zones[p.zone-1].chances;
+ const chances=p=>p.win===1?S.chain.firstChances:
+  (p.lootVersion??1)===1?(S.chain.legacyChances?.[p.zone-1]??S.zones[p.zone-1].chances):S.zones[p.zone-1].chances;
  function dialog(id){const c=find(id);if(!c?.hash)return;open(c.items.map(i=>S.items.find(x=>x.id===i)).find(Boolean),c)}
  function item(id){const it=S.items.find(x=>x.id===id)||S.market.map(l=>l.item).find(x=>x.id===id);if(it?.proof)open(it)}
  function open(it,c){
-  shown={it,proof:it?.proof||{hero:S.me.id,win:c.last,zone:c.zone,height:c.height,hash:c.hash}};
+  shown={it,proof:it?.proof||{hero:S.me.id,win:c.last,zone:c.zone,height:c.height,hash:c.hash,lootVersion:c.lootVersion}};
   const p=shown.proof;
   popup(L('Проверка сундука','Check this chest'),`<p>${L('Хеш блока браузер берёт у публичного обозревателя, а не у игры, и сам повторяет расчёт.','Your browser takes the block hash from a public explorer, not from the game, and repeats the calculation itself.')}</p>
    <div class="pair"><span>${L('Блок testnet','Testnet block')}</span><b><a href="https://testnet.cipherscan.app/block/${p.height}" target="_blank" rel="noopener">${num(p.height)}</a></b></div>

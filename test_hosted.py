@@ -63,7 +63,7 @@ class Behavior:
         self.assertEqual(first['state']['items'], [])
         self.assertEqual(first['state']['wallet'], {'mode': 'offline', 'online': False})
         self.assertEqual(len(first['state']['zones']), 15)
-        self.assertEqual(server.ZONES[0][2][0], 66000)
+        self.assertEqual(server.ZONES[0][2][0], 71000)
         lead = invoke(self.store, 'action', 'POST', {'action': 'create'}, first['token'])
         self.assertEqual(lead['status'], 200, lead['body'])
         joined = invoke(self.store, 'action', 'POST',

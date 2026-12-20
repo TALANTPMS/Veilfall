@@ -37,7 +37,7 @@ BULK_WIN_LIMIT = 2048
 BULK_SCAN_LIMIT = 512
 RARITIES = ("Обычный", "Необычный", "Редкий", "Эпический",
             "Мифический", "Легендарный", "Ультра", "Нереальный")
-# Baseline weights per million. Keep one seasonal table for both combat and the UI.
+# Legacy inputs kept so chests earned under the old odds still verify.
 BASE_ZONES = [
     ('Лесная опушка', ('slug', 'hare'), (3000, 800, 0, 0, 0, 0, 0, 0)),
     ('Глухая чаща', ('hare', 'slug'), (5100, 1100, 0, 0, 0, 0, 0, 0)),
@@ -57,15 +57,39 @@ BASE_ZONES = [
 ]
 SEASON_MULTIPLIERS = (22, 18, 14, 12, 10, 8, 7, 6, 5, 4, 3, 2.5, 2, 1.6, 1.4)
 FIRST_CHEST = (800000, 200000, 0, 0, 0, 0, 0, 0)
-ZONES = [
+LEGACY_ZONES = [
     (name, foes, tuple(round(weight * (m if tier < 3 else 1 + (m - 1) / 4))
                        for tier, weight in enumerate(weights)))
     for (name, foes, weights), m in zip(BASE_ZONES, SEASON_MULTIPLIERS, strict=True)
 ]
 
 
-def drop_weights(zone, win):
-    return FIRST_CHEST if win == 1 else ZONES[zone - 1][2]
+# Version 2 odds per million, shared by loot rolls and the zone screen.
+LOOT_VERSION = 2
+ZONE_DROP_WEIGHTS = (
+    (71000, 19000, 0, 0, 0, 0, 0, 0),
+    (75000, 19500, 0, 0, 0, 0, 0, 0),
+    (75000, 19500, 4500, 0, 0, 0, 0, 0),
+    (74000, 22000, 7500, 0, 0, 0, 0, 0),
+    (66000, 28500, 10500, 3500, 0, 0, 0, 0),
+    (56000, 32500, 16500, 7000, 1500, 0, 0, 0),
+    (47000, 34500, 22500, 11500, 2500, 500, 0, 0),
+    (36000, 34500, 26500, 16000, 6500, 2000, 500, 0),
+    (29000, 32000, 25500, 24500, 9500, 4000, 1000, 0),
+    (23000, 28000, 23000, 30500, 16500, 6500, 2100, 400),
+    (16000, 23000, 20500, 35500, 24500, 11000, 3800, 700),
+    (10500, 17500, 17500, 41500, 30000, 16000, 6000, 1000),
+    (7000, 11500, 13500, 46000, 36500, 21500, 7600, 1400),
+    (3500, 5500, 8500, 50000, 39500, 28000, 10200, 1800),
+    (1200, 1800, 4500, 54000, 43000, 31000, 12500, 2000),
+)
+ZONES = [(name, foes, weights) for (name, foes, _), weights
+         in zip(BASE_ZONES, ZONE_DROP_WEIGHTS, strict=True)]
+
+
+def drop_weights(zone, win, version=LOOT_VERSION):
+    zones = LEGACY_ZONES if version == 1 else ZONES
+    return FIRST_CHEST if win == 1 else zones[zone - 1][2]
 
 
 ARENAS = ("wood", "wood", "day", "day", "day", "night", "night", "night", "fire", "fire",
@@ -131,8 +155,13 @@ COMMON_STATS = (
     (0, 1, 4), (0, 0, 2), (0, 0, 2), (0, 0, 2),
     (1, 0, 0), (0, 0, 2), (3, 0, 6), (1, 1, 8),
 )
-# Only bottleneck encounters need late adjustments; early zones stay untouched.
-ENCOUNTER_TUNING = {8: (110, 1), 9: (112, 1), 10: (116, 7), 15: (140, 34)}
+# HP %, extra attack, extra armor by zone. Early fights retain their pacing;
+# late encounters pressure both offense and defense rather than just DPS.
+ENCOUNTER_TUNING = (
+    (100, 0, 0), (100, 0, 0), (105, 0, 0), (110, 1, 1), (116, 2, 2),
+    (125, 3, 3), (135, 5, 4), (148, 7, 6), (163, 9, 8), (175, 13, 10),
+    (190, 19, 13), (210, 26, 16), (232, 34, 19), (256, 43, 23), (285, 67, 29),
+)
 
 
 SCHEMA = """
@@ -166,13 +195,14 @@ CREATE TABLE IF NOT EXISTS lots (
 CREATE INDEX IF NOT EXISTS seller_lots ON lots(seller);
 CREATE TABLE IF NOT EXISTS chests (
  id INTEGER PRIMARY KEY AUTOINCREMENT, player INTEGER NOT NULL REFERENCES players,
- first INTEGER NOT NULL, last INTEGER NOT NULL, zone INTEGER NOT NULL, height INTEGER NOT NULL, hash TEXT
+ first INTEGER NOT NULL, last INTEGER NOT NULL, zone INTEGER NOT NULL, height INTEGER NOT NULL, hash TEXT, loot_version INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS sealed_chests ON chests(height) WHERE hash IS NULL;
 CREATE INDEX IF NOT EXISTS player_chests ON chests(player);
 CREATE TABLE IF NOT EXISTS proofs (
  item INTEGER PRIMARY KEY REFERENCES items ON DELETE CASCADE, chest INTEGER NOT NULL, hero INTEGER NOT NULL,
- win INTEGER NOT NULL, zone INTEGER NOT NULL, height INTEGER NOT NULL, hash TEXT NOT NULL
+ win INTEGER NOT NULL, zone INTEGER NOT NULL, height INTEGER NOT NULL, hash TEXT NOT NULL,
+ loot_version INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS events (
  id INTEGER PRIMARY KEY, player INTEGER NOT NULL REFERENCES players, at INTEGER NOT NULL,
@@ -220,11 +250,11 @@ def proof_of(item):
     if not item.get("proofHash"):
         return None
     return dict(hero=item["proofHero"], win=item["proofWin"], zone=item["proofZone"],
-                height=item["proofHeight"], hash=item["proofHash"])
+                height=item["proofHeight"], hash=item["proofHash"], lootVersion=item["proofLootVersion"])
 
 
 ITEM_WITH_PROOF = """i.*, c.hero AS proofHero, c.win AS proofWin, c.zone AS proofZone,
-    c.height AS proofHeight, c.hash AS proofHash"""
+    c.height AS proofHeight, c.hash AS proofHash, c.loot_version AS proofLootVersion"""
 
 
 def catalog(item):
@@ -316,7 +346,7 @@ def new_battle(players, zone, number=1, carry=None, revive_fallen=False):
     seed = ':'.join(str(n) for n in (zone, number, *(p['id'] for p in players)))
     spawn_rng = random.Random(seed)
     enemies = []
-    hp_percent, extra_attack = ENCOUNTER_TUNING.get(zone, (100, 0))
+    hp_percent, extra_attack, extra_armor = ENCOUNTER_TUNING[zone - 1]
     for i in range(count):
         kind = types[(number - 1 + i) % len(types)]
         hp = (32 + 8 * (zone - 1)) * (100, 76, 62)[count-1] // 100
@@ -332,6 +362,7 @@ def new_battle(players, zone, number=1, carry=None, revive_fallen=False):
         armor = attack * protection // 100
         if protection:
             armor = max(1, armor + spawn_rng.choice((-1, 0, 1)))
+        armor += extra_armor
         low, high = damage_range(attack)
         enemies.append(dict(id=f"e{i}", name=f"Вожак · {MONSTERS[kind]}" if leader else MONSTERS[kind],
                             type=kind, leader=leader,
@@ -474,6 +505,10 @@ class Game:
             self._prepare_season(now)
 
     def _prepare_season(self, now):
+        # Old rows retain their original odds; new seals opt into the new table.
+        for table in ("chests", "proofs"):
+            if not self._one(f"SELECT 1 FROM pragma_table_info('{table}') WHERE name='loot_version'"):
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN loot_version INTEGER NOT NULL DEFAULT 1")
         # A pre-season save can have cheaper lots, including common gear.
         # Retire those offers without changing ownership or charging anyone.
         if not self._one("SELECT 1 FROM pragma_table_info('players') WHERE name='opened'"):
@@ -610,12 +645,13 @@ class Game:
         """Promise the block before it exists. Victories in a row share one row."""
         height = self.beacon.target()
         row = self._one("""SELECT id FROM chests WHERE player=? AND last=? AND zone=? AND height=?
-                           AND hash IS NULL""", p["id"], p["wins"] - 1, zone, height)
+                           AND hash IS NULL AND loot_version=?""",
+                        p["id"], p["wins"] - 1, zone, height, LOOT_VERSION)
         if row:
             self.db.execute("UPDATE chests SET last=? WHERE id=?", (p["wins"], row["id"]))
         else:
-            self.db.execute("INSERT INTO chests(player,first,last,zone,height) VALUES(?,?,?,?,?)",
-                            (p["id"], p["wins"], p["wins"], zone, height))
+            self.db.execute("INSERT INTO chests(player,first,last,zone,height,loot_version) VALUES(?,?,?,?,?,?)",
+                            (p["id"], p["wins"], p["wins"], zone, height, LOOT_VERSION))
 
     def _assign_chest_heights(self):
         # A win during an outage must use a future block, not an already known one.
@@ -635,6 +671,7 @@ class Game:
 
     def _chest_payload(self, chest):
         row = {key: chest[key] for key in ("id", "first", "last", "zone", "height", "hash")}
+        row["lootVersion"] = chest["loot_version"]
         row["ready"] = bool(self._ready_chest_hash(chest))
         row["items"] = ([p["item"] for p in self._all(
             "SELECT item FROM proofs WHERE chest=? ORDER BY item", chest["id"])] if chest["hash"] else [])
@@ -645,12 +682,13 @@ class Game:
         pid, number = player["id"], chest["id"]
         self.db.execute("UPDATE chests SET hash=? WHERE id=?", (block, number))
         for win in range(chest["first"], chest["last"] + 1):
-            found = veil.loot(drop_weights(chest["zone"], win), chest["zone"],
+            found = veil.loot(drop_weights(chest["zone"], win, chest["loot_version"]), chest["zone"],
                               *veil.rolls(block, pid, win, chest["zone"]))
             if found:
                 item = self._award(pid, player["name"], *found, now, f"Блок {chest['height']}")
-                self.db.execute("INSERT INTO proofs VALUES(?,?,?,?,?,?,?)",
-                                (item, number, pid, win, chest["zone"], chest["height"], block))
+                self.db.execute("""INSERT INTO proofs(item,chest,hero,win,zone,height,hash,loot_version)
+                                   VALUES(?,?,?,?,?,?,?,?)""",
+                                (item, number, pid, win, chest["zone"], chest["height"], block, chest["loot_version"]))
         chest["hash"] = block
         return self._chest_payload(chest)
 
@@ -1030,13 +1068,14 @@ class Game:
         if not self.beacon:
             return None
         return dict(tip=self.beacon.tip, online=self.beacon.online(), depth=veil.DEPTH,
-                    firstChances=[n / 10000 for n in FIRST_CHEST])
+                    firstChances=[n / 10000 for n in FIRST_CHEST],
+                    legacyChances=[[n / 10000 for n in weights] for _, _, weights in LEGACY_ZONES])
 
     def _chests(self, pid):
         """Oldest unclaimed chests first so long AFK sessions cannot hide the starter chest."""
-        rows = self._all("""SELECT id,first,last,zone,height,hash FROM chests
+        rows = self._all("""SELECT id,first,last,zone,height,hash,loot_version FROM chests
                             WHERE player=? AND hash IS NULL ORDER BY id LIMIT 50""", pid)
-        rows += self._all("""SELECT id,first,last,zone,height,hash FROM chests
+        rows += self._all("""SELECT id,first,last,zone,height,hash,loot_version FROM chests
                              WHERE player=? AND hash IS NOT NULL ORDER BY id DESC LIMIT 8""", pid)
         return [self._chest_payload(row) for row in rows]
 

@@ -214,7 +214,7 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(state["items"], [])
             self.assertEqual(state["wallet"]["mode"], "offline")
             self.assertTrue(state["season"])
-            self.assertEqual((zone["chances"][:2], zone["empty"]), ([6.6, 1.76], 91.64))
+            self.assertEqual((zone["chances"][:2], zone["empty"]), ([7.1, 1.9], 91.0))
         finally:
             game.close()
 
@@ -224,12 +224,12 @@ class EngineTests(unittest.TestCase):
             with self.game._transaction() as now:
                 p = self.game._auth(self.token)
                 self.game._drop(p, zone, now)
-        sample(1, 0.0836, 0.999)
+        sample(1, 0.09, 0.999)
         self.assertFalse(self.state()["items"])
-        sample(1, 0.066, 0.999)
+        sample(1, 0.071, 0.999)
         item = self.state()["items"][0]
         self.assertEqual((item["kind"], item["rarity"]), ("decor", 1))
-        sample(1, 0.065999, 0)
+        sample(1, 0.070999, 0)
         self.assertEqual(0, self.state()["items"][0]["rarity"])
         sample(3, 0.098, 0.995)
         sample(3, 0.098, 0.999)
@@ -241,12 +241,12 @@ class EngineTests(unittest.TestCase):
         last = sum(srv.ZONES[9][2])
         sample(10, (last - 1) / 1_000_000, 0)
         self.assertEqual(self.state()["items"][0]["rarity"], 7)
-        self.assertEqual(self.state()["zones"][-1]["empty"], 95.879)
-        self.assertEqual(self.state()["zones"][-1]["chances"][3:], [.1485, .0825, .0418, .0148, .0016])
+        self.assertEqual(self.state()["zones"][-1]["empty"], 85)
+        self.assertEqual(self.state()["zones"][-1]["chances"][3:], [5.4, 4.3, 3.1, 1.25, .2])
         before = len(self.state()["items"])
-        sample(15, .04121, 0)
+        sample(15, .15, 0)
         self.assertEqual(len(self.state()["items"]), before)
-        sample(15, .041209, 0)
+        sample(15, .149999, 0)
         self.assertEqual(self.state()["items"][0]["rarity"], 7)
         for zone in self.state()["zones"]:
             self.assertAlmostEqual(sum(zone["chances"]) + zone["empty"], 100)
@@ -302,13 +302,11 @@ class EngineTests(unittest.TestCase):
         me = self.action("zone", zone=2)["me"]
         self.assertEqual((me["level"], me["xp"], me["nextXp"]), (2, 0, 20))
 
-    def test_progress_to_final_zone_without_items(self):
+    def test_early_progress_without_items(self):
         with self.assertRaises(srv.GameError):
             self.action("zone", zone=2)
-        for zone in range(1, len(srv.ZONES)):
+        for zone in range(1, 7):
             current = self.action("zone", zone=zone)
-            if zone == 10:
-                self.assertEqual(current["battle"]["enemies"][0]["type"], "dragon")
             wins = current["me"]["wins"]
             for _ in range(750):
                 self.clock.turns(80)
@@ -352,15 +350,28 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(all(outcome == "win" for outcome, _ in starter + sword))
         self.assertLess(sum(n for _, n in sword), sum(n for _, n in starter))
         self.assertTrue(all(res == "win" for res, _ in streak(9, build(9, early_mix))))
-        finale_wins = [
-            sum(outcome == "win" for outcome, _ in streak(15, build(15, gear)))
-            for gear in ({}, common, common_max, mix)
-        ]
-        self.assertEqual(finale_wins[0], 0)
-        self.assertIn(finale_wins[1], range(25, 31))
-        self.assertLessEqual(finale_wins[1], finale_wins[2])
-        self.assertLess(finale_wins[2], finale_wins[3])
-        self.assertGreaterEqual(finale_wins[3], 34)
+        def hunt(zone, level, gear):
+            player = build(level, gear)
+            wins = 0
+            carry = None
+            for n in range(1, 49):
+                battle = srv.new_battle([player], zone, n, carry, revive_fallen=True)
+                while battle["outcome"] is None:
+                    srv.combat_step(battle, [player], 0)
+                wins += battle["outcome"] == "win"
+                carry = srv.battle_vitals(battle)
+            return wins
+
+        # A top sword on its own speeds up early hunting but cannot replace armor.
+        sword_only = {0: (7, 10)}
+        self.assertEqual(hunt(3, 3, sword_only), 48)
+        self.assertTrue(0 < hunt(14, 14, sword_only) < 36)
+        self.assertEqual(hunt(15, 15, sword_only), 0)
+        self.assertEqual(hunt(15, 15, common_max), 0)
+        slots = (0, 1, 3, 4, 5, 6, 8, 9, 10, 11)
+        self.assertGreaterEqual(hunt(15, 15, {i: (4, 0) for i in slots}), 24)
+        self.assertGreaterEqual(hunt(15, 15, {i: (5, 0) for i in slots}), 40)
+        self.assertEqual(srv.new_battle([build(10, mix)], 10)["enemies"][0]["type"], "dragon")
 
     def test_enemy_profiles_and_damage_spread(self):
         player = dict(srv.stats({"level": 7}, []), id=1, name="Охотник")

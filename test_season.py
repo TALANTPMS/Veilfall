@@ -43,11 +43,19 @@ class SeasonTests(unittest.TestCase):
     def test_weights_and_level_thresholds(self):
         self.assertIs(self.login["state"]["season"], True)
         factors = (22, 18, 14, 12, 10, 8, 7, 6, 5, 4, 3, 2.5, 2, 1.6, 1.4)
+        empty = []
         for i, m in enumerate(factors):
             base = server.BASE_ZONES[i][2]
-            expected = tuple(round(n * (m if j < 3 else (m + 3) / 4)) for j, n in enumerate(base))
-            self.assertEqual(server.drop_weights(i + 1, 2), expected)
-            self.assertEqual(server.ZONE_INFO[i]["chances"], [n / 10000 for n in expected])
+            legacy = tuple(round(n * (m if j < 3 else (m + 3) / 4)) for j, n in enumerate(base))
+            self.assertEqual(server.drop_weights(i + 1, 2, 1), legacy)
+            weights = server.drop_weights(i + 1, 2)
+            self.assertEqual(server.ZONE_INFO[i]["chances"], [n / 10000 for n in weights])
+            empty.append(server.ZONE_INFO[i]["empty"])
+        self.assertEqual((empty[0], empty[-1]), (91, 85))
+        self.assertTrue(all(a > b for a, b in zip(empty, empty[1:])))
+        finale = server.drop_weights(15, 2)
+        self.assertEqual(sum(finale[:3]), 7500)
+        self.assertEqual(sum(finale[3:]), 142500)
         self.assertEqual([server.next_xp(n) for n in (1, 2, 5, 6, 7, 15)],
                          [5, 20, 125, 180, 570, 5850])
 
