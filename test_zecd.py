@@ -51,7 +51,7 @@ class ZecdWallet(unittest.TestCase):
         item = self.game.db.execute("INSERT INTO items(owner,slot,variant,rarity) VALUES(?,?,?,?)",
                                     (seller, "weapon", 0, 3)).lastrowid
         self.game.action(self.seller, dict(action="sell", item=item, price=price))
-        return item, self.me(self.buyer)["market"][0]["id"]
+        return item, next(l["id"] for l in self.me(self.buyer)["market"] if l["item"]["id"] == item)
 
     def pay(self, amount, lot="", confirmations=3, **changes):
         memo = self.me(self.buyer)["wallet"]["memo"] + (f"/{lot}" if lot else "")
@@ -64,13 +64,13 @@ class ZecdWallet(unittest.TestCase):
         return entry
 
     def test_purchase_is_visible_before_it_is_credited(self):
-        item, lot = self.list_item(100_000)
-        entry = self.pay(100_000, lot, confirmations=0, status="waiting")
+        item, lot = self.list_item(150_000)
+        entry = self.pay(150_000, lot, confirmations=0, status="waiting")
         for depth in (0, 1, 2):
             entry.update(confirmations=depth, status="mined" if depth else "waiting")
             self.wallet.sync(self.game)
             state = self.me(self.buyer)
-            self.assertEqual(state["wallet"]["incoming"], [dict(amount=100_000, lot=lot, confirmations=depth)])
+            self.assertEqual(state["wallet"]["incoming"], [dict(amount=150_000, lot=lot, confirmations=depth)])
             self.assertEqual(state["items"], [])
             # Nobody else learns about the payment.
             self.assertEqual(self.me(self.seller)["wallet"]["incoming"], [])
@@ -80,16 +80,16 @@ class ZecdWallet(unittest.TestCase):
         state = self.me(self.buyer)
         self.assertEqual([i["id"] for i in state["items"]], [item])
         self.assertEqual((state["wallet"]["incoming"], state["me"]["zats"]), ([], 0))
-        self.assertEqual(self.me(self.seller)["me"]["zats"], 100_000)
+        self.assertEqual(self.me(self.seller)["me"]["zats"], 150_000)
 
     def test_wrong_amount_and_sold_lot_stay_on_the_balance(self):
-        _, lot = self.list_item(100_000)
-        self.pay(99_999, lot)
-        self.pay(100_000, lot)
-        self.pay(100_000, lot)
+        _, lot = self.list_item(150_000)
+        self.pay(149_999, lot)
+        self.pay(150_000, lot)
+        self.pay(150_000, lot)
         self.wallet.sync(self.game)
         state = self.me(self.buyer)
-        self.assertEqual((len(state["items"]), state["me"]["zats"]), (1, 199_999))
+        self.assertEqual((len(state["items"]), state["me"]["zats"]), (1, 299_999))
 
     def test_foreign_and_expired_entries_are_ignored(self):
         for change in (dict(category="send", amountZat=-5), dict(change=True), dict(status="expired"),

@@ -119,6 +119,7 @@ function battle(){
  if(!$('arena')){
   $('main').innerHTML=`<div class="toolbar" id="bar"></div>
    <section id="arena"><div id="land" class="scene"><div class="motes"></div><div id="actors" class="cast"></div><div id="turn"></div><div id="meta"></div>${iconBtn('full','expand','Развернуть арену')}<div id="hud"></div></div></section>
+   <section id="chests" aria-live="polite"></section>
    <div class="details"><div class="panel journal"><div class="cap">${heading('Журнал боя','log')}<div id="filters" class="seg"></div></div><div id="events"></div></div>
    <div id="summary" class="panel"></div></div>`;
   document.querySelector('.motes').innerHTML=Array.from({length:27},(_,i)=>`<i style="left:${(i*37)%100}%;top:${24+i*53%50}%;animation-delay:-${i*.74}s"></i>`).join('');
@@ -132,6 +133,7 @@ function battle(){
  tick();
  put('actors',b.heroes.map(combatant).join('')+b.enemies.map(combatant).join(''));
  put('hud',`<div class="team n${b.heroes.length}">${b.heroes.map(health).join('')}</div><div class="vs">VS</div><div class="team n${b.enemies.length}">${b.enemies.map(health).join('')}</div>`);
+ Chests.draw();
  latestAttack(b);
  put('filters',tabs({all:'Все',results:'Итоги'},journal,'journal'));
  let lines=journal==='all'?S.log:S.results;
@@ -218,6 +220,7 @@ function itemInfo(it){
   return `<div class="pair"><span>${['Атака','Броня','Здоровье'][i]}</span><b>+${it[k]} ${it.equipped?'':`<span class="${d>0?'green':d<0?'coral':''}">(${d>0?'+':''}${d})</span>`}</b></div>`
  }).join('')}
  ${!it.equipped?`<p>В скобках указано изменение при замене. Сейчас в слоте ${current?label(current):'ничего нет'}.</p>`:''}
+ ${it.proof?btn('proof:'+it.id,'Проверить, какой блок создал предмет','link'):''}
  ${it.skill?`<p><strong>${skills[it.skill]}</strong> · ${details[it.skill]}</p>`:''}
  <p>Базовая цена ${money(it.base)}</p>`
 }
@@ -253,9 +256,9 @@ function wallet(id){
  `<p>Для новых пополнений нужен синхронизированный тестовый кошелёк Zallet у владельца сервера. Настройка описана в README.</p>`))
 }
 function ratings(){
- const titles={seconds:'Время в бою',spent:'Траты на рынке',power:'Сила героя'};
+ const titles={seconds:'Время в бою',opened:'Открыто сундуков',power:'Сила героя'};
  put('main',`<div class="toolbar"><h1>Рейтинг</h1></div><div class="panel"><div class="cap"><div class="seg">${tabs(titles,rank,'rank')}</div></div>
- ${S.ranks[rank].map((r,i)=>`<div class="rank ${r.me?'me':''}"><span>${i+1}</span><b>${r.name}${r.me?' · вы':''}</b><strong>${rank==='seconds'?time(r.value):rank==='spent'?money(r.value):fmt(r.value)}</strong></div>`).join('')}</div>`)
+ ${S.ranks[rank].map((r,i)=>`<div class="rank ${r.me?'me':''}"><span>${i+1}</span><b>${r.name}${r.me?' · вы':''}</b><strong>${rank==='seconds'?time(r.value):fmt(r.value)}</strong></div>`).join('')}</div>`)
 }
 function odds(zone){
  const z=S.zones[zone-1]||activeZone();
@@ -315,6 +318,8 @@ document.addEventListener('click',async e=>{
  case 'create':if(await act('create'))party();break;
  case 'leave':await act('leave');break;
  case 'item':itemDialog(id);break;
+ case 'chest':Chests.dialog(id);break;
+ case 'proof':Chests.item(id);break;
  case 'lot':lotDialog(id);break;
  case 'wallet':wallet(id);break;
  case 'buy':await act('buy',{lot:id,price:Number(m)},'Предмет в рюкзаке');break;
