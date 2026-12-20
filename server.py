@@ -36,7 +36,7 @@ RARITIES = ("Обычный", "Необычный", "Редкий", "Эпиче�
             "Мифический", "Легендарный", "Ультра", "Нереальный")
 # Baseline weights per million. Keep one seasonal table for both combat and the UI.
 BASE_ZONES = [
-    ('Лесная опушка', ('slug',), (3000, 800, 0, 0, 0, 0, 0, 0)),
+    ('Лесная опушка', ('slug', 'hare'), (3000, 800, 0, 0, 0, 0, 0, 0)),
     ('Глухая чаща', ('hare', 'slug'), (5100, 1100, 0, 0, 0, 0, 0, 0)),
     ('Волчий склон', ('wolf', 'hare'), (5600, 1400, 300, 0, 0, 0, 0, 0)),
     ('Кабаний кряж', ('boar', 'wolf'), (5900, 1600, 550, 0, 0, 0, 0, 0)),
@@ -115,7 +115,8 @@ LOT_TTL_MS = 72 * 60 * 60 * 1000
 KEEPER_ID = 0
 # (variant, rarity). Each lot is one specific, unupgraded item.
 KEEPER_STOCK = ((0, 2), (1, 2), (2, 3), (6, 3), (12, 4), (14, 2))
-LOGIN_LIMIT = 5
+# Behind a proxy that hides addresses everybody shares one limit, so a host can raise it.
+LOGIN_LIMIT = int(os.getenv("VEILFALL_LOGIN_LIMIT", "5"))
 LOGIN_WINDOW_MS = 10 * 60 * 1000
 MAX_PRICE = 1_000_000_000
 MAX_UPGRADE = 10
@@ -310,6 +311,7 @@ def new_battle(players, zone, number=1, carry=None, revive_fallen=False):
         hp = hp * (100 + 50 * (len(players) - 1)) // 100
         hp = hp * BOSS_ZONES.get(zone, 1) * hp_percent // 100
         # Every fourth encounter is stronger. The following fight returns to normal.
+        leader = number % 4 == 0 and zone not in BOSS_ZONES and i == 0
         hp = hp * (180 if number % 4 == 0 else 100) // 100
         spread, protection = ENEMY_VARIANCE[kind]
         spread_hp = max(1, hp * spread // 100)
@@ -319,7 +321,8 @@ def new_battle(players, zone, number=1, carry=None, revive_fallen=False):
         if protection:
             armor = max(1, armor + spawn_rng.choice((-1, 0, 1)))
         low, high = damage_range(attack)
-        enemies.append(dict(id=f"e{i}", name=MONSTERS[kind], type=kind,
+        enemies.append(dict(id=f"e{i}", name=f"Вожак · {MONSTERS[kind]}" if leader else MONSTERS[kind],
+                            type=kind, leader=leader,
                             hp=hp, maxHp=hp, shield=0, attack=attack, armor=armor,
                             minDamage=low, maxDamage=high))
     first = next((hero for hero in heroes if hero["hp"] > 0), heroes[0])

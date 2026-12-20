@@ -7,9 +7,9 @@ const details={cleave:'100% урона первой цели и 70% осталь
 let S,screen='battle',journal='all',rank='seconds',market='all',slot='',busy=false,polling=false,rev=0,deadline=0,prior='',toastTimer;
 let key=localStorage.getItem(sessionKey),sound=false,reduced=localStorage.motion?localStorage.motion==='off':matchMedia('(prefers-reduced-motion:reduce)').matches;
 document.body.classList.toggle('reduce',reduced);
-const fmt=n=>Number(n).toLocaleString('ru-RU',{maximumFractionDigits:8});
+const fmt=n=>Number(n).toLocaleString(I18n.lang==='en'?'en-US':'ru-RU',{maximumFractionDigits:8});
 const money=n=>`${(n/1e8).toFixed(8).replace(/0+$/,'').replace(/\.$/,'')} tZEC`;
-const pct=n=>n.toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:7})+'%';
+const pct=n=>n.toLocaleString(I18n.lang==='en'?'en-US':'ru-RU',{minimumFractionDigits:2,maximumFractionDigits:7})+'%';
 const time=n=>[Math.floor(n/3600),Math.floor(n/60)%60,n%60].map(x=>String(x).padStart(2,'0')).join(':');
 const coin='<span class="coin"></span>',zec='<span class="zec">Z</span>';
 const btn=(k,body,cl='',off=false)=>`<button class="${cl}" data-click="${k}" ${off?'disabled':''}>${body}</button>`;
@@ -90,6 +90,7 @@ function update(data){
  if(old.items.length<S.items.length&&!busy)toast('В рюкзаке новый предмет');
  if(modal.open&&$('partyList'))partyList();
  if(modal.open&&$('payBalance'))$('payBalance').textContent=money(S.me.zats);
+ if(modal.open&&$('paySteps'))paySteps();
 }
 function draw(){
  if(!S)return;
@@ -105,7 +106,7 @@ const afflictionMark=h=>Object.entries(h.afflictions||{}).filter(([key])=>abilit
 function combatant(h,i,group){
  const enemy=!!h.type,n=group.length,m=enemy?null:partyMember(h.id),x=n===1?28:n===2?[34,16][i]:[40,25,10][i];
  const name=n===1&&!enemy?'':`<small class="tag">${h.name}</small>`;
- return `<div id="${h.id}" class="actor ${h.type||'human'} n${n} ${!h.hp?'fallen':''} ${h.id===S.battle.turn?'turn':''}" style="left:${enemy?100-x:x}%;--player:${i};z-index:${4-i}">
+ return `<div id="${h.id}" class="actor ${h.type||'human'} ${h.leader?'leader':''} n${n} ${!h.hp?'fallen':''} ${h.id===S.battle.turn?'turn':''}" style="left:${enemy?100-x:x}%;--player:${i};z-index:${4-i}">
  ${name}${enemy?`<img src="${h.type}.webp" alt="${h.name}">`:figure(m.gear)}${enemy?`<small class="enemyMark threat-${foeThreat(h)}" title="${h.name} · ${enemyDetails(h)}" aria-label="${h.name} · ${enemyDetails(h)}">${enemyMark(h)}</small>`:''}${h.shield?'<div class="ward"></div>':''}</div>`
 }
 function health(h){
@@ -174,7 +175,8 @@ function tick(){
 }
 setInterval(tick,90);
 setInterval(()=>{if(S?.battle.active&&performance.now()>=deadline-5)poll()},105);
-setInterval(poll,1050);
+setInterval(()=>{if(!document.hidden)poll()},4000);
+setInterval(()=>{if(document.hidden)poll()},30000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){prior='';poll()}});
 
 
@@ -227,7 +229,7 @@ function itemInfo(it){
 function itemDialog(id){
  const it=S.items.find(x=>x.id===id);if(!it)return;
  popup(label(it),itemInfo(it)+(it.listed?btn('cancel:'+S.market.find(l=>l.item.id===id)?.id,'Снять с рынка'):
- `<div class="actions">${btn((it.equipped?'unequip':'equip')+':'+id,it.equipped?'Снять':'Надеть','gold')}${it.cost?btn('upgrade:'+id,`Улучшить ${coin} ${fmt(it.cost)}`,'',it.cost>S.me.coins):'Макс. уровень'}${!it.equipped?btn('sell:'+id,'Продать'):''}</div>`))
+ `<div class="actions">${btn((it.equipped?'unequip':'equip')+':'+id,it.equipped?'Снять':'Надеть','gold')}${it.cost?btn('upgrade:'+id,`Улучшить ${coin} ${fmt(it.cost)}`,'',it.cost>S.me.coins):'Макс. уровень'}${!it.equipped&&it.sellable?btn('sell:'+id,'Продать'):''}${!it.equipped&&it.salvage?btn('salvage:'+id,'Разобрать '+coin+it.salvage):''}</div>`))
 }
 function shop(){
  const list=S.market.filter(l=>market==='all'||l.mine);
@@ -236,7 +238,7 @@ function shop(){
  ${list.map(l=>itemRow(l.item,l)).join('')||`<div class="empty">${I('market',48)}<h3>Лотов пока нет</h3><p>Выставь добычу из рюкзака по базовой цене или дороже.</p>${btn('tab:bag','В инвентарь')}</div>`}</div>
  <div class="note">${I('lock',17)}<span>Zcash Testnet · ${connection()} Имена сторон скрыты в окне сделки. Монеты за бои тратятся только на улучшения.</span></div>`)
 }
-function connection(){if(S.wallet.mode==='demo')return 'Демо без сети. Баланс условный.';return S.wallet.mode==='offline'?'Сервер запущен без Zallet.':S.wallet.online?'Кошелёк подключён.':'Нет связи с Zallet.'}
+function connection(){if(S.wallet.mode==='demo')return 'Демо без сети. Баланс условный.';return S.wallet.mode==='offline'?'Сервер запущен без кошелька.':S.wallet.online?'Кошелёк подключён.':'Нет связи с кошельком.'}
 function lotDialog(id){
  let l=S.market.find(l=>l.id===id);if(!l)return toast('Лот уже снят');
  popup(label(l.item),itemInfo(l.item)+`<div class="pair"><b>Цена</b><b>${money(l.price)}</b></div>`+(l.mine?
@@ -251,9 +253,14 @@ function wallet(id){
  if(w.mode==='demo')return popup('Тестовый баланс','Эти числа нужны для проверки сделок. Транзакций в сети нет.');
  popup('Zcash Testnet',`<div class="pair">${zec}<strong id="payBalance">${money(S.me.zats)}</strong></div><p>${connection()} Баланс учитывается на сервере. Вывода нет. Только тестовые средства.</p>`+(w.online?
  `<h3>${lot?'Оплата лота №'+lot.id:'Пополнение'} · ${money(price)}</h3><p>Нужно подтверждений в сети — ${w.confirmations}. Сохрани memo без изменений.${lot?' Лот не резервируется. Если его уже купили или сумма отличается, платёж останется на балансе.':''}</p>
+ <p id="paySteps" role="status">Ждём платёж</p>
  <a class="gold button" href="${uri}">Открыть кошелёк</a>
  <p>Адрес получателя</p><code>${w.address}</code><p>Memo</p><code>${memo}</code>${btn('copy:uri','Копировать ссылку','link')}<input type="hidden" id="uri" value="${uri}">`:
- `<p>Для новых пополнений нужен синхронизированный тестовый кошелёк Zallet у владельца сервера. Настройка описана в README.</p>`))
+ `<p>Для новых пополнений нужен синхронизированный тестовый кошелёк у владельца сервера. Настройка описана в README.</p>`))
+}
+function paySteps(){
+ const seen=S.wallet.incoming?.[0];
+ $('paySteps').textContent=seen?`Платёж виден в сети · подтверждений: ${seen.confirmations} из ${S.wallet.confirmations}`:'Ждём платёж'
 }
 function ratings(){
  const titles={seconds:'Время в бою',opened:'Открыто сундуков',power:'Сила героя'};
@@ -263,7 +270,7 @@ function ratings(){
 function odds(zone){
  const z=S.zones[zone-1]||activeZone();
  if(S.wallet.mode==='demo')return popup('Тестовый режим','Выпадает один обычный предмет за каждую победу. На основном сервере шансы другие.');
- popup('Шансы за победу',`<div class="pair"><b>${z.name}</b>${btn('zones','Все зоны','link')}</div>`+z.chances.map((n,i)=>`<div class="pair">${rarity({rarity:i})}<b>${n?pct(n):'—'}</b></div>`).join('')+`<div class="pair"><b>Без предмета</b><b>${pct(z.empty)}</b></div><p>Одна независимая попытка для каждого героя. Гарантированной добычи нет.</p><p>${z.petChance?'Питомец входит в эти шансы. Вероятность за победу '+pct(z.petChance)+'.':'Питомцы встречаются с третьей зоны.'}</p>`)
+ popup('Шансы за победу',`<div class="pair"><b>${z.name}</b>${btn('zones','Все зоны','link')}</div>`+z.chances.map((n,i)=>`<div class="pair">${rarity({rarity:i})}<b>${n?pct(n):'—'}</b></div>`).join('')+`<div class="pair"><b>Без предмета</b><b>${pct(z.empty)}</b></div><p>Одна независимая попытка для каждого героя. В первом сундуке предмет есть всегда.</p><p>${z.petChance?'Питомец входит в эти шансы. Вероятность за победу '+pct(z.petChance)+'.':'Питомцы встречаются с третьей зоны.'}</p>`)
 }
 function zones(){
  popup('Выбор локации',`<p>Номер зоны равен минимальному уровню каждого участника. ${leader()?'При переходе начнётся новый бой.':'Зону выбирает лидер.'}</p>`+S.zones.map(z=>{
@@ -325,7 +332,8 @@ document.addEventListener('click',async e=>{
  case 'buy':await act('buy',{lot:id,price:Number(m)},'Предмет в рюкзаке');break;
  case 'cancel':await act('cancel',{lot:id},'Лот снят');break;
  case 'equip':case 'unequip':case 'upgrade':await act(what,{item:id},what==='equip'?'Надето':what==='upgrade'?'Улучшено':'Снято');break;
- case 'listItem':popup('Выбери вещь',S.items.filter(x=>!x.listed&&!x.equipped).map(i=>itemRow(i).replace('item:','sell:')).join('')||'<p>В рюкзаке нет свободных вещей. Чтобы продать надетый предмет, сначала сними его.</p>');break;
+ case 'salvage':await act('salvage',{item:id},'Разобрано на монеты');break;
+ case 'listItem':popup('Выбери вещь',S.items.filter(x=>x.sellable&&!x.listed&&!x.equipped).map(i=>itemRow(i).replace('item:','sell:')).join('')||'<p>В рюкзаке нет редких вещей для продажи. Надетый предмет сначала сними.</p>');break;
  case 'sell':{
   let item=S.items.find(i=>i.id===id);if(!item)return;
   popup('Продать · '+label(item),`<p>Минимум ${money(item.base)}. Укажи целую цену в затоши. 1 tZEC = 100 000 000 затоши.</p><form id="sell"><input type="hidden" name="item" value="${id}"><input aria-label="Цена в затоши" name="price" type="number" required min="${item.base}" value="${item.base}" max="1000000000"><button class="gold">Выставить</button></form><p id="calc">${money(item.base)}</p>`);

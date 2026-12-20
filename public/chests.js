@@ -31,6 +31,7 @@
    <span>${next?wins(next)+' · '+L(`осталось блоков: ${left}, около ${left*25} с`,`${left} block${left>1?'s':''} left, about ${left*25} s`)+(sealed.length>1?L(` · закрыто сундуков: ${sealed.length}`,` · ${sealed.length} sealed`):''):L('Что внутри, решит блок Zcash, которого ещё нет','A Zcash block that does not exist yet decides what is inside')}</span></div></div>
    <div class="chainLine">${cubes}</div>
    <div class="chestLast ${Date.now()-fresh<2600?'flash':''}">${last?`${art(true)}<div><b>${loot(last).map(i=>`<span style="color:${palette[i.rarity]}">${label(i)}</span>`).join(', ')||L(last.items.length?'Предмет уже не у вас':'Пусто',last.items.length?'The item has left your bag':'Empty')}</b><span>${L(`Открыл блок ${num(last.height)}`,`Opened by block ${num(last.height)}`)}</span></div>${btn('chest:'+last.id,L('Проверить сундук','Check this chest'),'gold')}`:`<span>${L('Здесь появится первый открытый сундук','Your first opened chest will appear here')}</span>`}</div>
+   ${S.season?`<p class="season">${L('Сезон Build Weekend: ускоренный прогресс','Build Weekend season: faster progress')}</p>`:''}
    ${broken?`<p class="chainOff" role="alert">${L(`Сервер обещал сундуку блок ${num(broken.was)}, а назвал ${num(broken.now)}. Не доверяй этой добыче.`,`The server promised block ${num(broken.was)} and now names ${num(broken.now)}. Do not trust this loot.`)}</p>`:''}`)
  }
  const chances=p=>p.win===1?S.chain.firstChances:S.zones[p.zone-1].chances;

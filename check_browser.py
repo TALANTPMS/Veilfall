@@ -23,6 +23,8 @@ def inspect(browser):
     errors=[]
     def new(context=None):
         pg=(context or browser.new_context(viewport={'width':390,'height':844},is_mobile=True,has_touch=True)).new_page()
+        # These steps read the Russian interface. English is checked separately.
+        pg.add_init_script("localStorage.setItem('veilfall.lang','ru')")
         pg.on('pageerror',lambda e:errors.append(str(e)))
         pg.on('console',lambda msg:errors.append(msg.text) if msg.type=='error' else None)
         pg.set_default_timeout(5500)
@@ -96,7 +98,7 @@ def inspect(browser):
     expect(a.locator('body')).to_have_class('reduce')
     press(a,'tab:market')
     press(a,'wallet')
-    expect(a.locator('dialog')).to_contain_text('без Zallet')
+    expect(a.locator('dialog')).to_contain_text('без кошелька')
     a.close()
     http.shutdown()
     http.server_close()
