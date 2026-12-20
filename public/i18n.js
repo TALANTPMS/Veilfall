@@ -231,6 +231,9 @@
 Базовая цена|Base price
 Снять с рынка|Withdraw
 Снять|Unequip
+Надеть лучшее|Equip Best
+Обновлено слотов:|Slots updated:
+Лучшие вещи уже надеты|Your best gear is already equipped
 Надеть|Equip
 Улучшить|Upgrade
 Макс. уровень|Max level

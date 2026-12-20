@@ -276,6 +276,10 @@ def catalog(item):
                 salvage=SALVAGE[tier] if tier < len(SALVAGE) else 0)
 
 
+def power_score(attack, armor, hp, skills):
+    return attack * 5 + armor * 4 + hp + 20 * skills
+
+
 def stats(p, equipment):
     n = p["level"] - 1
     attack, armor, hp = 12 + 5 * n, 2 + n, 54 + 18 * n
@@ -289,7 +293,7 @@ def stats(p, equipment):
         if item["slot"] == "pet":
             s["pet"] = item["kind"]
     s.update(attack=attack, armor=armor, maxHp=hp,
-             power=attack * 5 + armor * 4 + hp + 20 * len(s["skills"]))
+             power=power_score(attack, armor, hp, len(s["skills"])))
     return s
 
 
@@ -949,6 +953,32 @@ class Game:
             self.db.execute("UPDATE items SET equipped=0 WHERE id=?", (item["id"],))
             text = "Снято · " + item["name"]
         self._event(pid, now, "info", text)
+        self._refresh_equipment(pid, r)
+
+    def _equip_best(self, pid, r, now):
+        """Maximize additive hero power by picking the best owned item per slot."""
+        best = {}
+        for row in self._all("""SELECT i.* FROM items i LEFT JOIN lots l ON l.item=i.id
+                             WHERE i.owner=? AND l.id IS NULL""", pid):
+            item = catalog(row)
+            score = power_score(item["attack"], item["armor"], item["hp"], bool(item["skill"]))
+            # Keep the current item on a tie; otherwise pick consistently by ID.
+            rank = (score, item["equipped"], -item["id"])
+            slot = item["slot"]
+            if slot not in best or rank > best[slot][0]:
+                best[slot] = (rank, item)
+        changed = [item for _, item in best.values() if not item["equipped"]]
+        if not changed:
+            return 0
+        self.db.executemany("UPDATE items SET equipped=0 WHERE owner=? AND slot=? AND equipped=1",
+                            ((pid, item["slot"]) for item in changed))
+        self.db.executemany("UPDATE items SET equipped=1 WHERE id=?",
+                            ((item["id"],) for item in changed))
+        self._event(pid, now, "info", f"Обновлено слотов: {len(changed)}")
+        self._refresh_equipment(pid, r)
+        return len(changed)
+
+    def _refresh_equipment(self, pid, r):
         p = next(p for p in self._players(r["id"]) if p["id"] == pid)
         self.db.execute("UPDATE players SET power=:power WHERE id=:id", p)
         battle = r["battle"]
@@ -1056,6 +1086,9 @@ class Game:
                             self._restart(r, now, "Новая зона · " + ZONES[zone-1][0])
                 elif action in ("join", "create", "leave"):
                     r = self._party(self._auth(token), r, destination, data, now)
+                elif action == "equipBest":
+                    updated = self._equip_best(pid, r, now)
+                    return dict(self._snapshot(pid, r, now), equippedBestCount=updated)
                 elif action in ("equip", "unequip", "upgrade"):
                     self._equipment(pid, r, data, now)
                 elif action in ("sell", "buy", "cancel", "salvage"):
