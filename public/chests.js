@@ -38,11 +38,13 @@
    title=L('Сундук получен. Откроется сам','Chest earned. It opens automatically');
    hint=left?L(`Добычу решит блок №${num(next.height)}. Осталось блоков: ${left}.`,`Block ${num(next.height)} decides the loot. Blocks remaining: ${left}.`):L('Нужные блоки уже есть. Ждём результат.','The blocks are ready. Waiting for the result.');
   }
-  const reward=last&&loot(last).map(i=>`<span style="color:${palette[i.rarity]}">${label(i)}</span>`).join(', ');
+  const namedLoot=items=>items.map(i=>`<span style="color:${palette[i.rarity]}">${label(i)}</span>`).join(', ');
+  const reward=last?namedLoot(loot(last)):'';
+  const recent=!reward&&S.items.filter(i=>i.proof?.hero===S.me.id).sort((a,b)=>b.proof.win-a.proof.win)[0];
   put('chests',`<div class="chestGuide"><b>${L('Сундуки Zcash','Zcash chests')}</b><span>${L('Победи → дождись блока Zcash Testnet → получи результат. Открытие бесплатное и автоматическое.','Win → wait for a Zcash Testnet block → see your result. Chests open free and automatically.')}</span></div>
    <div class="chestNow">${art(false)}<div><b>${title}</b><span>${hint}${sealed.length>1?L(` В ожидании: ${sealed.length}.`,` Waiting: ${sealed.length}.`):''}</span></div></div>
    ${cubes?`<div class="chainLine">${cubes}</div>`:''}
-   <div class="chestLast ${Date.now()-fresh<2600?'flash':''}">${last?`${art(true)}<div><b>${L('Сундук открыт','Chest opened')}${reward?' · '+reward:''}</b><span>${reward?L('Предмет уже в инвентаре.','The item is already in your inventory.'):last.items.length?L('Предмета больше нет в инвентаре.','The item is no longer in your inventory.'):L('Предмет в инвентарь не добавлен.','No item was added to your inventory.')}</span></div>${btn('chest:'+last.id,L('Как проверить?','Verify result'),'link')}`:`<span>${L('Результат появится здесь после открытия.','The result will appear here when the chest opens.')}</span>`}</div>
+   <div class="chestLast ${Date.now()-fresh<2600?'flash':''}">${last?`${art(true)}<div><b>${L('Сундук открыт','Chest opened')}${reward?' · '+reward:''}</b><span>${reward?L('Предмет уже в инвентаре.','The item is already in your inventory.'):last.items.length?L('Предмета больше нет в инвентаре.','The item is no longer in your inventory.'):L('В этом сундуке новых предметов нет.','No new items in this chest.')}</span>${recent?`<span class="previousLoot"><br>${L('Предыдущая добыча:','Previous loot:')} ${namedLoot([recent])} · ${btn('tab:bag',L('Инвентарь','Inventory'),'link')}</span>`:''}</div>${btn('chest:'+last.id,L('Как проверить?','Verify result'),'link')}`:`<span>${L('Результат появится здесь после открытия.','The result will appear here when the chest opens.')}</span>`}</div>
    ${S.season?`<p class="season">${L('Сезон Build Weekend: ускоренный прогресс','Build Weekend season: faster progress')}</p>`:''}
    ${broken?`<p class="chainOff" role="alert">${L(`Сервер обещал сундуку блок ${num(broken.was)}, а назвал ${num(broken.now)}. Не доверяй этой добыче.`,`The server promised block ${num(broken.was)} and now names ${num(broken.now)}. Do not trust this loot.`)}</p>`:''}`)
  }
