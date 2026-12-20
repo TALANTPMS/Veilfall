@@ -188,7 +188,66 @@ function fallbackHand(kind,markup,common){
  const offsets={weapon:common?'218 -9':'218 26',dagger:common?'-212 14':'-212 30',shield:common?'-207 18':'0 0',enchant:common?'215 -8':'215 -12'};
  return offsets[kind]?'<g transform="translate('+offsets[kind]+')">'+markup+'</g>':markup;
 }
+const commonKitKinds='head chest shoulderL shoulderR belt legs knees bootL bootR weapon'.split(' ');
+let commonAttackImage;
+function isCommonKit(gear){
+ return gear.length===commonKitKinds.length&&commonKitKinds.every(kind=>gear.some(it=>it.rarity===0&&it.kind===kind));
+}
+function swordHero(actor){
+ return actor?.classList.contains('human')&&!!actor.querySelector('.commonKit,[data-gear="weapon"]');
+}
+function commonKitPose(container,base){
+ if(!commonAttackImage?.complete||!commonAttackImage.naturalWidth||!base.complete)return null;
+ const root=poseSvg('svg',{viewBox:'0 0 289 400','aria-hidden':'true'});
+ root.classList.add('poseSprite','commonKitPose');
+ const strips=poseSvg('svg',{x:-90,width:512,height:400,overflow:'hidden'},root);
+ const art=poseSvg('image',{href:commonAttackImage.src,width:1536,height:400},strips);
+ // Hilt and tip checkpoints in the same coordinates as the authored animation.
+ const blade=[[[246,109],[185,17]],[[272,188],[392,216]],[[220,219],[318,277]]];
+ let shot=0;
+ return {root,container,original:[base],frame(i){
+  shot=i<2?0:i<4?1:2;
+  art.setAttribute('x',-512*shot);
+ },blade(){return blade[shot]}};
+}
+function paintBladeSweep(root,from,to){
+ if(!from||!to)return;
+ const [h0,t0]=from,[h1,t1]=to;
+ const mx=(t0[0]+t1[0])/2+54,my=(t0[1]+t1[1])/2-62;
+ const ix=(h0[0]+h1[0])/2+15,iy=(h0[1]+h1[1])/2-28;
+ const inner=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+ const a=inner(h0,t0,.69),b=inner(h1,t1,.65);
+ const sweep=poseSvg('g',{'class':'bladeSweep','aria-hidden':'true'});
+ const outline='M'+t0.join(' ')+' Q'+mx+' '+my+' '+t1.join(' ');
+ poseSvg('path',{d:outline+' L'+b.join(' ')+' Q'+(ix+58)+' '+(iy-16)+' '+a.join(' ')+' Z',fill:'#79cfff','fill-opacity':'.57'},sweep);
+ poseSvg('path',{d:outline,fill:'none',stroke:'#eafaff','stroke-width':5,'stroke-linecap':'round'},sweep);
+ root.append(sweep);setTimeout(()=>sweep.remove(),240);
+}
+function bladeSparks(target,dir,impact,blocked,contactY){
+ const stars=document.createElement('div');
+ stars.className='bladeSparks'+(blocked?' guarded':'');
+ stars.setAttribute('aria-hidden','true');
+ stars.style.cssText='left:'+ (dir>0?'24%':'76%')+';--impact-delay:'+impact+'ms';
+ if(Number.isFinite(contactY)){
+  const bounds=target.getBoundingClientRect();
+  stars.style.top=Math.max(20,Math.min(77,100*(contactY-bounds.top)/bounds.height))+'%';
+ }
+ for(const [rot,x,y] of [[-75,2,-13],[-36,11,-8],[9,13,1],[41,7,9],[93,-2,12]]){
+  const spark=document.createElement('i');
+  spark.style.cssText='--rot:'+rot+'deg;--spark-x:'+(dir*x)+'px;--spark-y:'+y+'px';
+  stars.append(spark);
+ }
+ target.append(stars);setTimeout(()=>stars.remove(),impact+260);
+}
+
 function figure(gear=[],portrait=false){
+ if(isCommonKit(gear)){
+  if(!portrait&&!commonAttackImage){
+   commonAttackImage=new Image();
+   commonAttackImage.src='common-kit-attack.webp';
+  }
+  return '<div class="figure commonKit" data-facing="right"><img class="base" src="common-kit-idle.webp" alt=""></div>';
+ }
  const obj=Object.fromEntries(gear.map(it=>[it.kind,it]));
  const paths=Object.entries({...layers,shield:''}).map(([k,ps])=>{
   const it=obj[k]; if(!it)return '';
@@ -228,12 +287,6 @@ const heroCels={
   [9,-4,12,-25,-29,-11,15], [2,5,-4,9,-4,11,14], [0,0,0,0,0,0,0]
  ]
 };
-// Rear and front thigh/shin, torso lean, vertical bob, opposing forearms.
-const walkCels=[
- [8,4,-5,4,3,0,-5,7],[-32,42,13,-2,6,-6,15,-14],
- [-47,12,29,7,4,-1,20,-17],[-26,-5,13,30,2,2,-9,12],
- [8,19,-18,6,3,-6,-17,17],[0,0,0,0,0,0,0,0]
-];
 const heroSlices={
  hips:'103,167 182,166 201,189 220,224 206,240 179,247 155,244 129,246 104,244 73,235 91,204',
  rearThigh:'101,175 148,182 159,221 124,244 111,261 86,290 53,277 49,261 60,248 73,224 91,199',
@@ -275,7 +328,9 @@ function poseBoard(src,width,height,skin){
 }
 function heroPose(source){
  const figure=source.querySelector('.figure'),base=figure?.querySelector('.base'),gear=figure?.querySelector(':scope > svg');
- if(!base?.complete||!base.naturalWidth||!gear)return null;
+ if(!base?.complete||!base.naturalWidth)return null;
+ if(figure.classList.contains('commonKit'))return commonKitPose(figure,base);
+ if(!gear)return null;
  const board=poseBoard(base.getAttribute('src'),289,400,gear.querySelector('[data-gear=head]')?helmetSkin:null);
  const rearThigh=board.part('rear-thigh',heroSlices.rearThigh);
  const rearShin=board.part('rear-shin',heroSlices.rearShin,rearThigh);
@@ -342,11 +397,16 @@ function heroPose(source){
   const bend=[3,2,-1,-5,-3,2,0][i];
   pose(heroCels[equipped][i],[bend,0,-bend,0],heldBlade);
  }
- function walk(i){
-  const [r,rs,l,ls,lean,bob,back,arm]=walkCels[i];
-  pose([0,bob,lean,back,7,arm,12],[r,rs,l,ls],equipped==='weapon'?15:undefined);
+ function blade(){
+  const ctm=sword.getCTM(),viewport=board.root.getCTM();
+  if(!ctm||!viewport)return null;
+  const matrix=viewport.inverse().multiply(ctm);
+  const bounds=sword.querySelector('svg');
+  const tx=bounds?bounds.x.baseVal.value+bounds.width.baseVal.value*.94:304;
+  const ty=bounds?bounds.y.baseVal.value+3:36;
+  return [[253,177],[tx,ty]].map(([x,y])=>{const pt=new DOMPoint(x,y).matrixTransform(matrix);return [Math.round(pt.x),Math.round(pt.y)]});
  }
- return {root:board.root,container:figure,original:[base,gear],frame,walk};
+ return {root:board.root,container:figure,original:[base,gear],frame,blade};
 }
 function monsterPose(source){
  const base=source.querySelector(':scope > img');
@@ -374,14 +434,14 @@ function monsterPose(source){
   head.setAttribute('transform',bodyTransform+` translate(${Math.round(x/4)} ${Math.round(y/3)}) rotate(${Math.round(angle*.65)} 34 59)`);
  }};
 }
-function runAttackCels(source,aimed){
- const fighter=source.classList.contains('human');
+function runAttackCels(source,aimed,target){
+ const fighter=source.classList.contains('human'),sword=swordHero(source);
  const pose=fighter?heroPose(source):monsterPose(source);
  if(!pose)return 0;
- const {root,container,original,frame,walk}=pose;
+ const {root,container,original,frame,blade}=pose;
  const oldVisibility=original.map(el=>el.style.visibility);
  const oldDepth=source.style.zIndex,oldFacing=container.dataset.facing;
- const forward=aimed<0?'left':'right',back=forward==='left'?'right':'left';
+ const forward=aimed<0?'left':'right';
  original.forEach(el=>el.style.visibility='hidden');
  source.style.zIndex='6';
  container.append(root);
@@ -389,19 +449,29 @@ function runAttackCels(source,aimed){
  function schedule(at,action){setTimeout(()=>{if(root.isConnected)action()},at)}
  if(fighter){
   face(forward);
-  const walkFrames=[0,65,129,193,252,310];
-  walk(0);walkFrames.slice(1).forEach((at,i)=>schedule(at,()=>walk(i+1)));
-  [332,405,477,515,562,615,674].forEach((at,i)=>schedule(at,()=>frame(i)));
-  schedule(705,()=>{face(back);walk(0)});
-  [766,827,888,949,1007].forEach((at,i)=>schedule(at,()=>walk(i+1)));
-  const advance=aimed*.54;
+  root.dataset.motion=sword?'sword-dash':'melee-dash';
+  const direction=aimed<0?-1:1;
+  frame(3);
+  const [tipX,tipY]=(sword&&blade?.()?.[1])||[258,177];
+  const bounds=container.getBoundingClientRect(),enemy=target?.getBoundingClientRect();
+  const bladeX=bounds.left+(direction>0?tipX:289-tipX)*bounds.width/289;
+  const contact=enemy?enemy.left+enemy.width*(direction>0?.24:.76):bladeX+aimed*.65;
+  const advance=direction*Math.max(0,(contact-bladeX)*direction);
+  root.dataset.contactY=bounds.top+tipY*bounds.height/400;
+  frame(1);
+  schedule(155,()=>{
+   const windup=sword?blade?.():null;
+   frame(3);
+   if(sword)paintBladeSweep(root,windup,blade?.());
+  });
+  schedule(232,()=>frame(4));
   source.animate([
    {transform:'translateX(0)',offset:0},
-   {transform:`translateX(${advance}px)`,offset:.31},
-   {transform:`translateX(${advance+aimed*.12}px)`,offset:.51},
-   {transform:`translateX(${advance+aimed*.12}px)`,offset:.7},
+   {transform:'translateX('+(-direction*Math.min(6,Math.abs(aimed)*.06))+'px)',offset:.12,easing:'cubic-bezier(.28,.16,.25,1)'},
+   {transform:'translateX('+advance+'px)',offset:.30},
+   {transform:'translateX('+advance+'px)',offset:.51,easing:'cubic-bezier(.4,0,.16,1)'},
    {transform:'translateX(0)',offset:1}
-  ],{duration:1007,easing:'linear'});
+  ],{duration:515, easing:'linear'});
  }else{
   frame(0);
   celTiming.slice(1).forEach((at,i)=>schedule(at,()=>frame(i+1)));
@@ -412,8 +482,8 @@ function runAttackCels(source,aimed){
   original.forEach((el,i)=>el.style.visibility=oldVisibility[i]);
   source.style.zIndex=oldDepth;
   if(fighter)face(oldFacing||'right');
- },fighter?1020:570);
- return fighter?515:209;
+ },fighter?532:570);
+ return fighter?155:209;
 }
 
 let audioCtx;
@@ -433,18 +503,20 @@ function strike(last){
  const source=document.getElementById(last.actor),first=document.getElementById(last.targets[0]);
  if(!first||!source)return;
  const aimed=first.offsetLeft-source.offsetLeft;
- const impact=reduced?0:runAttackCels(source,aimed)||209;
+ const sword=swordHero(source);
+ const impact=reduced?0:runAttackCels(source,aimed,first)||209;
  if(!reduced)chime(540,.17,Math.max(0,impact/1000-.13),.024,135,'triangle');
  for(const h of last.hits){
   const target=document.getElementById(h.target); if(!target)continue;
   const fx=document.createElement('div');fx.className='fx';if(impact)fx.style.setProperty('--impact-delay',impact+'ms');fx.innerHTML='<strong>'+(h.damage?'−'+h.damage:'Блок')+'</strong>';
   if(!reduced){
-   for(let i=0;i<10;i++){
+   if(sword)bladeSparks(target,aimed>0?1:-1,impact,!h.damage,target===first?Number(source.querySelector('[data-contact-y]')?.dataset.contactY):NaN);
+   for(let i=0;!sword&&i<10;i++){
     const bit=document.createElement('i');fx.append(bit);
     const a=i*Math.PI/5;
     bit.animate([{opacity:0},{opacity:1,offset:.1},{opacity:0,transform:'translate('+Math.cos(a)*66+'px,'+(Math.sin(a)*62+10)+'px) rotate(130deg)'}],{duration:490,delay:impact});
    }
-   target.animate([{filter:'brightness(2.8)',translate:'0'},{filter:'brightness(1.2)',translate:(aimed>0?12:-12)+'px'},{filter:'none',translate:'0'}],{duration:320,delay:impact})
+   target.animate([{filter:sword?'brightness(1.46)':'brightness(2.8)',translate:'0'},{filter:'brightness(1.2)',translate:(aimed>0?1:-1)*(sword?5:12)+'px'},{filter:'none',translate:'0'}],{duration:sword?160:320,delay:impact})
   }
   target.append(fx);setTimeout(()=>fx.remove(),1750+impact)
  }

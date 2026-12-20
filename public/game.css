@@ -128,3 +128,13 @@ body{font-size:13px}.wrap{width:94%}.start{margin-top:17px}nav{gap:0}nav button{
 @media(max-width:460px){.slotIcon .gearSprite{width:17px;height:17px}}
 
 .foeLevel.wounded{color:#ffaea3;text-align:left;font-weight:700}
+
+/* Sword trails are drawn on the moving blade; the impact particles stay on the target. */
+.bladeSweep{pointer-events:none;animation:bladeSweepFade .22s ease-out forwards;filter:drop-shadow(0 0 5px #87d2ff)}
+@keyframes bladeSweepFade{0%{opacity:.93}100%{opacity:0}}
+.bladeSparks{position:absolute;top:53%;width:0;height:0;z-index:4;pointer-events:none;--spark:#ffe0a0}
+.bladeSparks.guarded{--spark:#80d9ff}
+.bladeSparks i{position:absolute;width:7px;height:2px;background:var(--spark);border-radius:2px;opacity:0;box-shadow:0 0 4px var(--spark);animation:bladeSpark .20s ease-out var(--impact-delay) both}
+@keyframes bladeSpark{0%{transform:translate(0,0) rotate(var(--rot));opacity:1}100%{transform:translate(var(--spark-x),var(--spark-y)) rotate(var(--rot));opacity:0}}
+.reduce .bladeSweep,.reduce .bladeSparks{display:none}
+@media(prefers-reduced-motion:reduce){.bladeSweep,.bladeSparks{display:none}}

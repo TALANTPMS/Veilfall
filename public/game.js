@@ -148,7 +148,7 @@ function latestAttack(b){
  const impact=strike(last);
  if(reduced||impact==null)return;
  const source=$(last.actor);
- if(!source)return;
+ if(!source||swordHero(source))return;
  for(const hit of last.hits){
   const target=$(hit.target);
   if(!target)continue;
