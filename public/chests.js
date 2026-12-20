@@ -2,7 +2,7 @@
 (()=>{
  const en=()=>document.documentElement.lang==='en',L=(ru,e)=>en()?e:ru,num=n=>Number(n).toLocaleString(en()?'en':'ru');
  const memory='veilfall.promises';
- let shown=null,broken=null,openingHero=null,claimHistory=[],claiming=false;
+ let shown=null,broken=null,openingHero=null,claimHistory=[],claiming=false,checking=0;
  const find=id=>S.chests.find(c=>c.id===id)||(openingHero===S.me.id?claimHistory.find(c=>c.id===id):null);
  const art=(state='sealed')=>`<svg class="chestArt ${state}" viewBox="0 0 96 86" aria-hidden="true">
   <ellipse cx="47" cy="72" rx="36" ry="7" fill="#11101a" opacity=".55"/>
@@ -78,7 +78,7 @@
   put('chests',`<div class="chestGuide"><b>${L('Сундуки Zcash','Zcash chests')}</b><span>${L('Победи → дождись блока Zcash Testnet → открой сундук. Это бесплатно.','Win → wait for a Zcash Testnet block → open the chest. It’s free.')}</span></div>
    <div class="chestNow ${ready?'chestReady':''}">${art()}<div><b>${title}</b><span>${hint}</span>${ready?`<button class="gold openChestBtn" data-click="openChest:${ready.id}" aria-keyshortcuts="E" ${claiming?'disabled':''}>${readyQueue.length>1?L('Открыть все готовые','Open all ready chests'):L('Открыть сундук','Open chest')} <kbd aria-hidden="true">E</kbd></button>`:''}</div></div>
    ${cubes?`<div class="chainLine">${cubes}</div>`:''}
-   <div class="chestLast ">${last?`${art(reward?'loot':'openEmpty')}<div><b>${L('Сундук открыт','Chest opened')}${reward?' · '+reward:''}</b><span>${reward?L('Предмет уже в инвентаре.','The item is already in your inventory.'):last.items.length?L('Предмета больше нет в инвентаре.','The item is no longer in your inventory.'):L('В этом сундуке новых предметов нет.','No new items in this chest.')}</span>${recent?`<span class="previousLoot"><br>${L('Предыдущая добыча:','Previous loot:')} ${namedLoot([recent])} · ${btn('tab:bag',L('Инвентарь','Inventory'),'link')}</span>`:''}</div>${btn('chest:'+last.id,L('Как проверить?','Verify result'),'link')}`:`<span>${L('Результат появится здесь после открытия.','The result will appear here when the chest opens.')}</span>`}</div>
+   <div class="chestLast ">${last?`${art(reward?'loot':'openEmpty')}<div><b>${L('Сундук открыт','Chest opened')}${reward?' · '+reward:''}</b><span>${reward?L('Предмет уже в инвентаре.','The item is already in your inventory.'):last.items.length?L('Предмета больше нет в инвентаре.','The item is no longer in your inventory.'):L('Предметов из этого сундука в инвентаре нет.','Nothing from this chest is in your inventory.')}</span>${recent?`<span class="previousLoot"><br>${L('Предыдущая добыча:','Previous loot:')} ${namedLoot([recent])} · ${btn('tab:bag',L('Инвентарь','Inventory'),'link')}</span>`:''}</div>${btn('chest:'+last.id,L('Как проверить?','Verify result'),'link')}`:`<span>${L('Результат появится здесь после открытия.','The result will appear here when the chest opens.')}</span>`}</div>
    ${S.season?`<p class="season">${L('Сезон Build Weekend: ускоренный прогресс','Build Weekend season: faster progress')}</p>`:''}
    ${broken?`<p class="chainOff" role="alert">${L(`Сервер обещал сундуку блок ${num(broken.was)}, а назвал ${num(broken.now)}. Не доверяй этой добыче.`,`The server promised block ${num(broken.was)} and now names ${num(broken.now)}. Do not trust this loot.`)}</p>`:''}`)
  }
@@ -125,29 +125,45 @@
  }
  const chances=p=>p.win===1?S.chain.firstChances:
   (p.lootVersion??1)===1?(S.chain.legacyChances?.[p.zone-1]??S.zones[p.zone-1].chances):S.zones[p.zone-1].chances;
- function dialog(id){const c=find(id);if(!c?.hash)return;open(c.items.map(i=>S.items.find(x=>x.id===i)).find(Boolean),c)}
- function item(id){const it=S.items.find(x=>x.id===id)||S.market.map(l=>l.item).find(x=>x.id===id);if(it?.proof)open(it)}
- function open(it,c){
-  shown={it,proof:it?.proof||{hero:S.me.id,win:c.last,zone:c.zone,height:c.height,hash:c.hash,lootVersion:c.lootVersion}};
-  const p=shown.proof;
+ const known=()=>[...S.items,...S.market.map(l=>l.item)];
+ function dialog(id){
+  const c=find(id);if(!c?.hash)return;
+  const kept=new Map();
+  for(const it of known())if(it.proof?.hero===S.me.id&&it.proof.win>=c.first&&it.proof.win<=c.last)kept.set(it.proof.win,it);
+  open({hero:S.me.id,win:c.last,zone:c.zone,height:c.height,hash:c.hash,lootVersion:c.lootVersion},c.first,c.last,kept)
+ }
+ function item(id){const it=known().find(x=>x.id===id);if(it?.proof)open(it.proof,it.proof.win,it.proof.win,new Map([[it.proof.win,it]]))}
+ function open(proof,first,last,kept){
+  shown={proof,first,last,kept};
   popup(L('Проверка сундука','Check this chest'),`<p>${L('Хеш блока браузер берёт у публичного обозревателя, а не у игры, и сам повторяет расчёт.','Your browser takes the block hash from a public explorer, not from the game, and repeats the calculation itself.')}</p>
-   <div class="pair"><span>${L('Блок testnet','Testnet block')}</span><b><a href="https://testnet.cipherscan.app/block/${p.height}" target="_blank" rel="noopener">${num(p.height)}</a></b></div>
-   <div class="pair"><span>${L('Герой, победа, зона','Hero, victory, zone')}</span><b>${p.hero} · ${p.win} · ${p.zone}</b></div>
+   <div class="pair"><span>${L('Блок testnet','Testnet block')}</span><b><a href="https://testnet.cipherscan.app/block/${proof.height}" target="_blank" rel="noopener">${num(proof.height)}</a></b></div>
+   <div class="pair"><span>${first===last?L('Герой, победа, зона','Hero, victory, zone'):L('Герой, победы, зона','Hero, victories, zone')}</span><b>${proof.hero} · ${first===last?first:first+'–'+last} · ${proof.zone}</b></div>
    <label class="hashField">${L('Хеш блока. Измени любую цифру и увидишь, что проверка не пройдёт','Block hash. Change any digit and the check fails')}<input id="hash" spellcheck="false" autocomplete="off" maxlength="64" value=""></label>
    <div id="verdict" aria-live="polite">${L('Запрашиваю блок…','Asking for the block…')}</div>`,true);
   const field=document.getElementById('hash');field.addEventListener('input',()=>verify(field.value.trim()));
-  Veil.blockHash(p.height).then(h=>{if(document.getElementById('hash')===field){field.value=h;verify(h)}},()=>{field.value=p.hash;verify(p.hash,true)})
+  Veil.blockHash(proof.height).then(h=>{if(document.getElementById('hash')===field){field.value=h;verify(h)}},()=>{field.value=proof.hash;verify(proof.hash,true)})
  }
  async function verify(hash,own){
-  const {it,proof:p}=shown,box=document.getElementById('verdict');if(!box)return;
+  const box=document.getElementById('verdict'),turn=++checking;if(!box)return;
   if(!/^[0-9a-f]{64}$/i.test(hash)){box.innerHTML=`<p class="bad">${L('В хеше 64 знака: цифры и буквы a–f','A hash has 64 characters: digits and a–f')}</p>`;return}
-  const w=Veil.perMillion(chances(p)),r=await Veil.check(p,w,it||{},hash),same=hash.toLowerCase()===p.hash,ok=it?r.ok&&same:!r.found&&same;
-  const sum=w.reduce((a,b)=>a+b,0),text=r.found?S.rarities[r.found[0]]:L('пусто','empty');
-  box.innerHTML=`<div class="pair"><span>${L('Первое число','First number')}</span><b>${num(r.first)}</b></div>
+  const {proof,first,last,kept}=shown,odds=win=>Veil.perMillion(chances({...proof,win}));
+  const rows=await Veil.checkChest(proof,first,last,odds,kept,hash);
+  if(turn!==checking||!box.isConnected)return;
+  const same=hash.toLowerCase()===proof.hash,wrong=rows.some(r=>r.state==='wrong'),gone=rows.filter(r=>r.state==='gone').length;
+  const one=rows.length===1,drops=rows.filter(r=>r.state!=='empty');
+  // The numbers of one victory are explained in full: the only one, or the first with an item.
+  const r=drops[0]||rows[0],sum=odds(r.win).reduce((a,b)=>a+b,0);
+  const result=x=>x.state==='empty'?L('пусто','empty'):x.state==='same'&&same?label(x.item):x.found?L(`${S.rarities[x.found[0]]} предмет`,`${I18n.t(S.rarities[x.found[0]])} item`):L('пусто','empty');
+  const list=one?'':`<p>${L(`Побед в сундуке: ${num(rows.length)}. Пустых: ${num(rows.length-drops.length)}.`,`Victories in this chest: ${num(rows.length)}. Empty: ${num(rows.length-drops.length)}.`)}</p>`+drops.slice(0,12).map(x=>`<div class="pair"><span>${L(`Победа №${num(x.win)}`,`Victory ${num(x.win)}`)} · ${num(x.first)}</span><b>${result(x)}</b></div>`).join('')+(drops.length>12?`<p>${L(`И ещё предметов: ${num(drops.length-12)}`,`And ${num(drops.length-12)} more items`)}</p>`:'');
+  const good=own?L('Расчёт сходится, но обозреватель не ответил: хеш взят у игры.','The calculation matches, but the explorer did not answer: this hash came from the game.'):L('Сходится. Эту добычу выбрал блок, а не сервер.','It matches. The block chose this loot, not the server.');
+  const verdict=!same?['bad',L('Не сходится. Это не хеш обещанного блока, и числа получаются другие.','It does not match. This is not the hash of the promised block, and the numbers are different.')]:
+   wrong?['bad',L('Не сходится. Блок не мог создать этот предмет.','It does not match. This block cannot have made this item.')]:
+   gone?['gone',L(`Блок дал предметы, которых у тебя уже нет: ${num(gone)}. Так бывает после разбора или продажи. Если ты этого не делал, сервер их утаил.`,`The block gave ${gone===1?'an item':num(gone)+' items'} you no longer have. That is normal after you salvage or sell. If you did neither, the server withheld ${gone===1?'it':'them'}.`)]:['good',good];
+  box.innerHTML=`${list}<div class="pair"><span>${one?L('Первое число','First number'):L(`Победа №${num(r.win)}: первое число`,`Victory ${num(r.win)}: first number`)}</span><b>${num(r.first)}</b></div>
    <div class="ruler"><i style="width:${sum/1e4}%"></i><u style="left:${r.first/1e4}%"></u></div>
-   <p>${L(`Предмет есть, если число меньше ${num(sum)} из 1 000 000. Здесь: ${text}.`,`There is an item if the number is below ${num(sum)} of 1,000,000. Here: ${text}.`)}</p>
-   <div class="pair"><span>${L('Второе число выбирает вещь','The second number picks the item')}</span><b>${num(r.second)}${ok&&it?' · '+it.name:''}</b></div>
-   <p class="${ok?'good':'bad'}">${ok?(own?L('Расчёт сходится, но обозреватель не ответил: хеш взят у игры.','The calculation matches, but the explorer did not answer: this hash came from the game.'):L('Сходится. Эту добычу выбрал блок, а не сервер.','It matches. The block chose this loot, not the server.')):same?L('Не сходится. Блок не мог создать этот предмет.','It does not match. This block cannot have made this item.'):L('Не сходится. Это не хеш обещанного блока, и числа получаются другие.','It does not match. This is not the hash of the promised block, and the numbers are different.')}</p>`
+   <p>${L(`Предмет есть, если число меньше ${num(sum)} из 1 000 000. Здесь: ${result(r)}.`,`There is an item if the number is below ${num(sum)} of 1,000,000. Here: ${result(r)}.`)}</p>
+   <div class="pair"><span>${L('Второе число выбирает вещь','The second number picks the item')}</span><b>${num(r.second)}${r.state==='same'&&same?' · '+r.item.name:''}</b></div>
+   <p class="${verdict[0]}">${verdict[1]}</p>`
  }
  globalThis.Chests={draw,dialog,item,claim}
 })();

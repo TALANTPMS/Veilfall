@@ -41,6 +41,18 @@
   const found=loot(weights,proof.zone,first,second);
   return {block,first,second,found,ok:!!found&&found[0]===item.rarity&&found[1]===item.variant}
  }
- const Veil={rolls,loot,blockHash,perMillion,check};
+ // One chest can hold several victories, and an item may be sold or salvaged since. So every
+ // victory is recalculated and compared with what is left of it. kept maps a victory to its item.
+ // same: the block made this item. gone: the block made an item that is not here any more.
+ // empty: nothing dropped. wrong: there is an item that this block could not have made.
+ async function checkChest(proof,first,last,weightsFor,kept,hash){
+  const rows=[];
+  for(let win=first;win<=last;win++){
+   const item=kept.get(win),r=await check({...proof,win},weightsFor(win),item||{},hash);
+   rows.push({win,item,...r,state:item?(r.ok?'same':'wrong'):r.found?'gone':'empty'})
+  }
+  return rows
+ }
+ const Veil={rolls,loot,blockHash,perMillion,check,checkChest};
  if(typeof module==='object'&&module.exports)module.exports=Veil;else globalThis.Veil=Veil
 })();

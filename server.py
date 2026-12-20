@@ -1255,13 +1255,14 @@ def make_server(host, port, game):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.end_headers()
-            self.wfile.write(content)
+            if self.command != "HEAD":
+                self.wfile.write(content)
 
         def _dispatch(self):
             path = urlsplit(self.path).path
             token = self.headers.get("Authorization", "")
             token = token[7:] if token.startswith("Bearer ") else None
-            if self.command == "GET":
+            if self.command in ("GET", "HEAD"):
                 if path == "/api/state":
                     return self._reply(200, game.state(token))
                 # Static files are strictly confined to the public directory.
@@ -1299,7 +1300,7 @@ def make_server(host, port, game):
                 traceback.print_exc()
                 self._reply(500, {"error": "Ошибка сервера"})
 
-        do_POST = do_GET
+        do_POST = do_HEAD = do_GET
 
         def log_message(self, *args):
             pass
