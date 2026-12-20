@@ -49,7 +49,7 @@ async function poll(){
 }
 async function act(action,fields={},message=''){
  if(busy)return;busy=true;rev++;
- try{const v=await request('action',{action,...fields});modal.close();update(v);if(message)toast(message);if(['equip','unequip','upgrade','buy','sell','salvage'].includes(action))playSfx('confirm');return true}
+ try{const v=await request('action',{action,...fields});modal.close();update(v);if(message)toast(message);if(['equip','unequip','upgrade','buy','sell','salvage'].includes(action))playSfx('confirm');return v}
  catch(e){fail(e);return false}
  finally{busy=false}
 }
@@ -331,6 +331,7 @@ document.addEventListener('click',async e=>{
  case 'create':if(await act('create'))party();break;
  case 'leave':await act('leave');break;
  case 'item':itemDialog(id);break;
+ case 'openChest':await Chests.claim(id);break;
  case 'chest':Chests.dialog(id);break;
  case 'proof':Chests.item(id);break;
  case 'lot':lotDialog(id);break;
@@ -347,7 +348,12 @@ document.addEventListener('click',async e=>{
  }
  }
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!modal.open&&$('arena')?.classList.contains('big')){document.body.classList.remove('noScroll');$('arena').classList.remove('big')}});
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&!modal.open&&$('arena')?.classList.contains('big')){document.body.classList.remove('noScroll');$('arena').classList.remove('big')}
+ if(e.code!=='KeyE'||e.repeat||e.ctrlKey||e.altKey||e.metaKey||modal.open||busy||e.target?.closest('input,textarea,select,[contenteditable]'))return;
+ const open=$('chests')?.querySelector('.openChestBtn');
+ if(open){e.preventDefault();open.click()}
+});
 document.addEventListener('submit',async e=>{
  e.preventDefault();if(busy)return;
  const f=new FormData(e.target),kind=e.target.id;

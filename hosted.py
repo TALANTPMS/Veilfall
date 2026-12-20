@@ -58,6 +58,8 @@ def unpack(data):
 
 class HostedGame(server.Game):
     def control(self, token, data):
+        if data.get('action') == 'openChest':
+            return 200, self.action(token, data)
         # Snapshot uses a single timestamp throughout the request. Process at
         # most one catch-up batch per involved room before accepting controls.
         with self._transaction() as now:

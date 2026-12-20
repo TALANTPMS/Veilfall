@@ -456,7 +456,7 @@ class Game:
     def __init__(self, db_path, clock=time.time, rng=None, *, snapshot=None, beacon=None):
         # With a beacon every victory is sealed to a future testnet block. Without one
         # (demo and tests) the server rolls at once and the item carries no proof.
-        self.beacon, self._opened_at = beacon, None
+        self.beacon = beacon
         self.clock = clock
         self.rng = rng if rng is not None else random.SystemRandom()
         self.lock = threading.RLock()
@@ -614,31 +614,57 @@ class Game:
             self.db.execute("INSERT INTO chests(player,first,last,zone,height) VALUES(?,?,?,?,?)",
                             (p["id"], p["wins"], p["wins"], zone, height))
 
-    def _open_chests(self, now):
-        """Open whatever the mined blocks have decided, for every hero."""
-        if not self.beacon or not self.beacon.online():
-            return
-        # Sealed while the network was away: the block is named only now, so it is still unknown.
-        self.db.execute("UPDATE chests SET height=? WHERE height=0 AND hash IS NULL", (self.beacon.target(),))
-        for c in self._all("""SELECT c.*,p.name FROM chests c JOIN players p ON p.id=c.player
-                              WHERE c.hash IS NULL AND c.height<=? ORDER BY c.id LIMIT 200""",
-                           self.beacon.tip - veil.DEPTH):
-            block = self.beacon.hash(c["height"])
-            if not block:
-                continue
-            self.db.execute("UPDATE chests SET hash=? WHERE id=?", (block, c["id"]))
-            for win in range(c["first"], c["last"] + 1):
-                found = veil.loot(drop_weights(c["zone"], win), c["zone"],
-                                  *veil.rolls(block, c["player"], win, c["zone"]))
+    def _assign_chest_heights(self):
+        # A win during an outage must use a future block, not an already known one.
+        target = self.beacon.target() if self.beacon else 0
+        if target:
+            self.db.execute("UPDATE chests SET height=? WHERE height=0 AND hash IS NULL", (target,))
+
+    def _ready_chest_hash(self, chest):
+        if chest["hash"] or not self.beacon or not chest["height"]:
+            return None
+        tip = self.beacon.tip
+        if tip is None or chest["height"] > tip - veil.DEPTH:
+            return None
+        # A cached confirmed hash stays usable if the network drops. A missing older
+        # hash is fetched asynchronously by the beacon and is not ready yet.
+        return self.beacon.hash(chest["height"])
+
+    def _chest_payload(self, chest):
+        row = {key: chest[key] for key in ("id", "first", "last", "zone", "height", "hash")}
+        row["ready"] = bool(self._ready_chest_hash(chest))
+        row["items"] = ([p["item"] for p in self._all(
+            "SELECT item FROM proofs WHERE chest=? ORDER BY item", chest["id"])] if chest["hash"] else [])
+        return row
+
+    def _claim_chest(self, token, raw_id):
+        with self._transaction() as now:
+            player = self._auth(token)
+            number = self._number(raw_id)
+            chest = self._one("SELECT * FROM chests WHERE id=? AND player=?", number, player["id"])
+            require(chest, "Сундук не найден", 404)
+            require(not chest["hash"], "Сундук уже открыт", 409)
+            block = self._ready_chest_hash(chest)
+            require(block, "Сундук ещё не готов", 409)
+            self.db.execute("UPDATE chests SET hash=? WHERE id=?", (block, number))
+            for win in range(chest["first"], chest["last"] + 1):
+                found = veil.loot(drop_weights(chest["zone"], win), chest["zone"],
+                                  *veil.rolls(block, player["id"], win, chest["zone"]))
                 if found:
-                    item = self._award(c["player"], c["name"], *found, now, f"Блок {c['height']}")
+                    item = self._award(player["id"], player["name"], *found, now, f"Блок {chest['height']}")
                     self.db.execute("INSERT INTO proofs VALUES(?,?,?,?,?,?,?)",
-                                    (item, c["id"], c["player"], win, c["zone"], c["height"], block))
+                                    (item, number, player["id"], win, chest["zone"], chest["height"], block))
             self.db.execute("UPDATE players SET opened=opened+? WHERE id=?",
-                            (c["last"] - c["first"] + 1, c["player"]))
-            self.db.execute("""DELETE FROM chests WHERE player=? AND hash IS NOT NULL AND id < (
-                SELECT id FROM chests WHERE player=? ORDER BY id DESC LIMIT 1 OFFSET 199)""",
-                (c["player"], c["player"]))
+                            (chest["last"] - chest["first"] + 1, player["id"]))
+            # Pending rows must never compete with history or be deleted. Preserve
+            # this exact row even when claiming one older than the recent history.
+            self.db.execute("""DELETE FROM chests WHERE player=? AND hash IS NOT NULL AND id<>? AND id < (
+                SELECT id FROM chests WHERE player=? AND hash IS NOT NULL
+                ORDER BY id DESC LIMIT 1 OFFSET 199)""", (player["id"], number, player["id"]))
+            chest["hash"] = block
+            result = self._snapshot(player["id"], self._room(player["room"]), now)
+            result["openedChest"] = self._chest_payload(chest)
+            return result
 
     def _award(self, pid, name, tier, variant, at, source="Добыча"):
         slot, title = EQUIPMENT[variant][0], EQUIPMENT[variant][6]
@@ -738,20 +764,19 @@ class Game:
             with self._transaction() as now:
                 if self._one("SELECT id FROM rooms WHERE id=?", row["id"]):
                     self._advance(self._room(row["id"]), now)
-        if self.beacon and self._opened_at != self.beacon.tip:
-            with self._transaction() as now:
-                tip = self.beacon.tip
-                self._open_chests(now)
-                # Look again on the next tick while an older block is still being fetched.
-                waiting = self._one("SELECT 1 FROM chests WHERE hash IS NULL AND height<=?", tip - veil.DEPTH)
-                self._opened_at = None if waiting else tip
+        if self.beacon and self.beacon.online():
+            with self.lock:
+                unassigned = self._one("SELECT 1 FROM chests WHERE height=0 AND hash IS NULL LIMIT 1")
+            if unassigned:
+                with self._transaction():
+                    self._assign_chest_heights()
 
     def state(self, token):
         with self._transaction() as now:
             p = self._auth(token)
             r = self._room(p["room"])
             self._advance(r, now)
-            self._open_chests(now)
+            self._assign_chest_heights()
             return self._snapshot(p["id"], r, now)
 
     @staticmethod
@@ -902,6 +927,9 @@ class Game:
     def action(self, token, data):
         require(isinstance(data, dict), "Неверный запрос")
         action = data.get("action")
+        if action == "openChest":
+            # Claiming inventory loot cannot affect a battle already in progress.
+            return self._claim_chest(token, data.get("chest"))
         # Finish pending history in bounded commits before commands can change gear or membership.
         while True:
             with self._transaction() as now:
@@ -957,14 +985,12 @@ class Game:
                     firstChances=[n / 10000 for n in FIRST_CHEST])
 
     def _chests(self, pid):
-        """Every sealed chest and the last eight opened ones, newest first."""
+        """Oldest unclaimed chests first so long AFK sessions cannot hide the starter chest."""
         rows = self._all("""SELECT id,first,last,zone,height,hash FROM chests
-                            WHERE player=? AND hash IS NULL ORDER BY id DESC LIMIT 50""", pid)
+                            WHERE player=? AND hash IS NULL ORDER BY id LIMIT 50""", pid)
         rows += self._all("""SELECT id,first,last,zone,height,hash FROM chests
                              WHERE player=? AND hash IS NOT NULL ORDER BY id DESC LIMIT 8""", pid)
-        for row in rows:
-            row["items"] = [p["item"] for p in self._all("SELECT item FROM proofs WHERE chest=?", row["id"])]
-        return rows
+        return [self._chest_payload(row) for row in rows]
 
     @staticmethod
     def _behind(r, now):

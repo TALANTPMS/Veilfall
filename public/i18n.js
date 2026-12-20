@@ -310,6 +310,9 @@
 Ключ даёт полный доступ к герою. Никому его не передавай.|This key gives full access to your hero. Do not share it.
 Копировать|Copy
 Предмет в рюкзаке|The item is in your bag
+Сундук не найден|Chest not found
+Сундук уже открыт|This chest is already open
+Сундук ещё не готов|This chest is not ready yet
 Лот снят|Listing withdrawn
 Улучшено|Upgraded
 Выбери вещь|Choose an item

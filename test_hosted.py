@@ -173,10 +173,18 @@ class HostedTests(Behavior, unittest.TestCase):
         sealed = call('state', token)
         self.assertEqual((sealed['chests'][0]['height'], sealed['items']), (103, []))
         beacon.tip = 104
-        opened = call('state', token)
+        ready = call('state', token)
+        self.assertTrue(ready['chests'][0]['ready'])
+        self.assertEqual((ready['chests'][0]['hash'], ready['items'], ready['me']['opened']), (None, [], 0))
+        action = {'action': 'openChest', 'chest': ready['chests'][0]['id']}
+        opened = call('action', token, action)
+        self.assertEqual(opened['openedChest']['hash'], beacon.of(103))
         self.assertEqual(opened['items'][-1]['proof']['hash'], beacon.of(103))
         beacon.tip += 5
         self.assertEqual(call('state', token)['items'], opened['items'])
+        with self.assertRaises(server.GameError) as retry:
+            request(self.store, 'action', token, action, clock=lambda: now[0], beacon=beacon)
+        self.assertEqual(retry.exception.status, 409)
 
     def test_network_is_used_only_on_vercel_and_not_on_every_request(self):
         looks = []

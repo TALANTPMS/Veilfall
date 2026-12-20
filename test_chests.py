@@ -41,6 +41,9 @@ class Chests(unittest.TestCase):
         self.now += seconds
         return self.game.state(self.token)
 
+    def claim(self, chest, token=None):
+        return self.game.action(token or self.token, {"action": "openChest", "chest": chest})
+
     def test_nothing_drops_before_the_promised_block_has_one_on_top(self):
         state = self.play(120)
         wins, chest = state["me"]["wins"], state["chests"][0]
@@ -53,8 +56,13 @@ class Chests(unittest.TestCase):
             self.assertEqual((state["items"], state["me"]["opened"]), ([], 0))
         self.beacon.tip += veil.DEPTH
         state = self.play()
+        self.assertEqual((state["items"], state["me"]["opened"]), ([], 0))
+        self.assertTrue(state["chests"][0]["ready"])
+        self.assertIsNone(state["chests"][0]["hash"])
+        state = self.claim(chest["id"])
         self.assertEqual(state["me"]["opened"], wins)
-        self.assertEqual(state["chests"][0]["hash"], self.beacon.of(103))
+        self.assertEqual(state["openedChest"]["hash"], self.beacon.of(103))
+        self.assertFalse(state["openedChest"]["ready"])
         # The first victory always brings something. The block decides what.
         first = state["items"][-1]
         self.assertEqual((first["proof"]["win"], first["proof"]["height"]), (1, 103))
@@ -65,7 +73,7 @@ class Chests(unittest.TestCase):
         with patch.object(server, "ZONES", [(n, f, CERTAIN) for n, f, _ in server.ZONES]):
             self.play(300)
             self.beacon.tip += 4
-            state = self.play()
+            state = self.claim(self.play()["chests"][0]["id"])
             self.assertEqual(len(state["items"]), state["me"]["wins"])
             for item in state["items"]:
                 proof = item["proof"]
@@ -86,6 +94,12 @@ class Chests(unittest.TestCase):
         wins = self.play()["me"]["wins"]
         rows = self.game._all("SELECT * FROM chests ORDER BY id")
         self.assertEqual([w for r in rows for w in range(r["first"], r["last"] + 1)], list(range(1, wins + 1)))
+        for row in rows:
+            self.assertIsNone(row["hash"])
+            self.claim(row["id"])
+            with self.assertRaises(server.GameError) as retry:
+                self.claim(row["id"])
+            self.assertEqual(retry.exception.status, 409)
         before = self.play()
         self.beacon.tip += 5
         self.game.tick()
@@ -104,9 +118,12 @@ class Chests(unittest.TestCase):
         state = self.play()
         self.assertEqual(({c["height"] for c in state["chests"]}, state["items"]), ({183}, []))
         self.beacon.tip = 184
-        self.assertEqual(self.play()["me"]["opened"], state["me"]["wins"])
+        ready = self.play()
+        self.assertEqual(ready["me"]["opened"], 0)
+        self.assertTrue(ready["chests"][0]["ready"])
+        self.assertEqual(self.claim(ready["chests"][0]["id"])["me"]["opened"], state["me"]["wins"])
 
-    def test_restart_keeps_the_promise_and_absent_heroes_get_their_loot(self):
+    def test_restart_keeps_the_promise_but_waits_for_manual_claim(self):
         with tempfile.TemporaryDirectory() as folder:
             path = str(Path(folder) / "game.sqlite3")
             game = server.Game(path, clock=lambda: self.now, beacon=self.beacon)
@@ -120,15 +137,24 @@ class Chests(unittest.TestCase):
             self.assertEqual(game._one("SELECT opened FROM players WHERE id=1")["opened"], 0)
             self.beacon.missing = set()
             game.tick()                     # Nobody is connected. The tip has not moved either.
-            self.assertEqual(game._one("SELECT opened FROM players WHERE id=1")["opened"], wins)
-            self.assertEqual(game.state(token)["items"][-1]["proof"]["height"], 103)
+            self.assertEqual(game._one("SELECT opened FROM players WHERE id=1")["opened"], 0)
+            state = game.state(token)
+            self.assertTrue(state["chests"][0]["ready"])
+            claimed = game.action(token, {"action": "openChest", "chest": state["chests"][0]["id"]})
+            self.assertEqual(claimed["me"]["opened"], wins)
+            self.assertEqual(claimed["items"][-1]["proof"]["height"], 103)
+            game.close()
+            # Open rows and awarded inventory from old saves do not get moved or paid again.
+            game = server.Game(path, clock=lambda: self.now, beacon=self.beacon)
+            self.assertEqual(game.state(token)["items"], claimed["items"])
+            self.assertEqual(game.state(token)["chests"], claimed["chests"])
             game.close()
 
     def test_proof_travels_with_the_item_and_salvage_removes_it(self):
         with patch.object(server, "ZONES", [(n, f, CERTAIN) for n, f, _ in server.ZONES]):
             self.play(200)
             self.beacon.tip += 4
-            items = self.play()["items"]
+            items = self.claim(self.play()["chests"][0]["id"])["items"]
         self.game.action(self.token, dict(action="salvage", item=items[0]["id"]))
         self.assertIsNone(self.game._one("SELECT * FROM proofs WHERE item=?", items[0]["id"]))
         self.game.db.execute("UPDATE items SET rarity=2 WHERE id=?", (items[1]["id"],))
@@ -136,6 +162,56 @@ class Chests(unittest.TestCase):
         other = self.game.login("Saya")["token"]
         lot = next(l for l in self.game.state(other)["market"] if not l["shop"])
         self.assertEqual(lot["item"]["proof"], items[1]["proof"])
+
+    def test_early_and_cross_player_claims_never_open_anything(self):
+        pending = self.play(60)["chests"][0]
+        other = self.game.login("Watcher")["token"]
+        for token, chest, status in ((self.token, pending["id"], 409),
+                                      (other, pending["id"], 404),
+                                      (self.token, True, 400)):
+            with self.assertRaises(server.GameError) as failed:
+                self.claim(chest, token)
+            self.assertEqual(failed.exception.status, status)
+        self.beacon.tip = pending["height"] + veil.DEPTH
+        self.beacon.missing.add(pending["height"])
+        self.assertFalse(self.play()["chests"][0]["ready"])
+        with self.assertRaises(server.GameError) as missing:
+            self.claim(pending["id"])
+        self.assertEqual(missing.exception.status, 409)
+        self.beacon.missing.clear()
+        self.assertTrue(self.play()["chests"][0]["ready"])
+        self.assertEqual(self.play()["items"], [])
+        with self.assertRaises(server.GameError) as foreign:
+            self.claim(pending["id"], other)
+        self.assertEqual(foreign.exception.status, 404)
+
+    def test_claim_allows_one_concurrent_request(self):
+        from concurrent.futures import ThreadPoolExecutor
+        pending = self.play(60)["chests"][0]
+        self.beacon.tip = pending["height"] + veil.DEPTH
+        def attempt(_):
+            try:
+                self.claim(pending["id"])
+                return 200
+            except server.GameError as exc:
+                return exc.status
+        with ThreadPoolExecutor(2) as clients:
+            self.assertEqual(sorted(clients.map(attempt, range(2))), [200, 409])
+        self.assertEqual(self.play()["me"]["opened"], pending["last"])
+
+    def test_pending_oldest_first_and_claim_returns_exact_old_chest(self):
+        pid = self.play()["me"]["id"]
+        for i in range(1, 61):
+            self.game.db.execute("INSERT INTO chests(player,first,last,zone,height,hash) VALUES(?,?,?,?,?,?)",
+                                 (pid, i, i, 1, 100, None if i < 52 else self.beacon.of(100)))
+        self.beacon.tip = 110
+        chests = self.play()["chests"]
+        pending = [c for c in chests if not c["hash"]]
+        self.assertEqual([c["first"] for c in pending], list(range(1, 51)))
+        claimed = self.claim(pending[0]["id"])
+        self.assertEqual(claimed["openedChest"]["id"], pending[0]["id"])
+        self.assertIn(claimed["openedChest"]["items"][0], [it["id"] for it in claimed["items"]])
+        self.assertTrue(all(c["id"] != pending[0]["id"] for c in claimed["chests"]))
 
     def test_shared_vectors(self):
         data = json.loads((Path(__file__).parent / "vectors.json").read_text(encoding="utf-8"))

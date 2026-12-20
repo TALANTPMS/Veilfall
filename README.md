@@ -1,6 +1,6 @@
 # Veilfall
 
-**A browser RPG where a Zcash block opens every chest.** Win a fight and the game names a testnet block that does not exist yet. When it is mined, its hash decides your loot. Anyone can check it, with no wallet and no trust in our server. Rare items can be bought with a shielded testnet payment that does not show the buyer, the amount or the item on the chain.
+**A browser RPG where a Zcash block decides the loot in every chest.** Win a fight and the game names a testnet block that does not exist yet. When it is mined, its hash decides your loot. Anyone can check it, with no wallet and no trust in our server. Rare items can be bought with a shielded testnet payment that does not show the buyer, the amount or the item on the chain.
 
 ### [▶ Play now](https://veilfall-production.up.railway.app/)
 
@@ -10,15 +10,15 @@ No install, no wallet, no account. English and Russian.
 
 ## For judges: three minutes
 
-1. **Play.** [Open the game](https://veilfall-production.up.railway.app/), type a name and watch. The first chest always holds an item and usually opens within two minutes. Testnet blocks set the pace, so it can take four.
-2. **Check your chest.** Press **Check this chest**. Your browser asks a public explorer for the block hash, repeats the calculation and shows every step. Change one digit of the hash and the check fails.
+1. **Play.** [Open the game](https://veilfall-production.up.railway.app/), type a name and watch. Win a fight, wait for its Testnet block to be confirmed, then click **Open chest**. The first chest always holds an item. Block timing varies.
+2. **Check your chest.** After opening, press **Verify result**. Your browser asks a public explorer for the block hash, repeats the calculation and shows every step. Change one digit of the hash and the check fails.
 3. **See a real purchase.** [This testnet transaction](https://testnet.cipherscan.app/tx/7872893ab9e272ea95d1a629b61a343b3d804e35f3226f018fe556350f7566c8) bought an item in the game. The explorer shows a fee and two Ironwood actions. It does not show who paid, how much or for what.
 
 You can also run it yourself with one command and no packages: `python server.py`, then open <http://127.0.0.1:8080>.
 
 ## 1. Team
 
-- Name: Arman ([ArmanDev89](https://github.com/ArmanDev89)). Role: block-opened chests, testnet payments, English interface, testing
+- Name: Arman ([ArmanDev89](https://github.com/ArmanDev89)). Role: block-linked chests, testnet payments, English interface, testing
 - Name: Artur Artyomov ([Ravexi1](https://github.com/Ravexi1)). Role: season balance, shop, privacy, limits, CI
 - Name: Saveliy ([TALANTPMS](https://github.com/TALANTPMS)). Role: game design, combat, art, interface, hosting
 
@@ -33,7 +33,7 @@ The game was written during Build Weekend, on 20 December 2026. The Manrope and 
 **How does it work?**
 
 1. Your hero fights on its own, also after you close the page. Gear changes the look, the numbers and the skills. Up to three heroes can fight as a party.
-2. Every victory seals a chest to a future block. The hash of that block decides whether there is an item and which one.
+2. Every victory seals a chest to a future block. Its hash decides the loot. After confirmation, the player opens the chest by clicking **Open chest** or pressing **E** under the arena.
 3. Spare common gear becomes coins for upgrades. Rare gear and better can be sold on the market.
 4. The Keeper's shop always has six specific items. The game sells items, never chances.
 
@@ -47,7 +47,7 @@ The season runs faster than normal so that a short visit shows progress. The gam
 
 | Zcash feature | What it does here | Code |
 | --- | --- | --- |
-| Testnet block hash | Decides every chest. The block is three ahead of the tip and opens the chest once it has another block on top | [`veil.py`](veil.py), [`public/veil.js`](public/veil.js) |
+| Testnet block hash | Decides every chest. The block is three ahead of the tip and makes the chest available once it has another block on top; the player then chooses when to open it | [`veil.py`](veil.py), [`public/veil.js`](public/veil.js) |
 | Shielded payments with memos | Pay for a specific listing. The memo links the payment to the hero and the listing | [`wallet.py`](wallet.py) |
 | Viewing keys | The game host runs a watch-only wallet. It sees payments and cannot spend them | [`deploy/TESTNET.md`](deploy/TESTNET.md) |
 | ZIP 321 payment links | Open a wallet with the address, the amount and the memo filled in | [`public/game.js`](public/game.js) |
@@ -81,7 +81,7 @@ cd Veilfall
 ## 5. Running the Project
 
 ```bash
-python server.py                  # http://127.0.0.1:8080, chests opened by testnet blocks
+python server.py                  # http://127.0.0.1:8080, chest loot decided by Testnet blocks
 python demo.py --showcase         # http://127.0.0.1:8081, all zones and a pretend balance, no Zcash
 ```
 
@@ -104,7 +104,7 @@ Both finish in under a minute and need no network or coins. CI runs them on ever
 
 Failure cases covered by tests include:
 
-- **Chests:** the block is not mined or not confirmed yet, the network is gone, the server restarts, the hero is absent, a chest opens once, changed data is noticed.
+- **Chests:** the block is not mined or not confirmed yet, the network is gone, the server restarts, the hero is absent, a confirmed chest waits for the player, claiming twice does not duplicate an award, and changed data is noticed.
 - **Payments:** wrong amount, a listing that is already sold or expired, the same payment read again, a payment to another address, an unsynced wallet, the wrong network.
 - **Server:** two buyers at once, two hosted instances with one game, too many new heroes, old saves, malformed requests.
 
