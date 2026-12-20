@@ -66,11 +66,141 @@ function figure(gear=[],portrait=false){
  const paths=Object.entries(layers).map(([k,ps])=>{
   const it=obj[k]; if(!it)return '';
   const c=palette[it.rarity],pieces=ps.split('|');
-  return '<g class="'+(k==='enchant'?'aura':it.upgrade>0||it.rarity>=3?'shine':'')+'" style="color:'+c+'"><path d="'+pieces[0]+'" fill="'+(k==='enchant'?'#47c9ef88':'#27314d')+'"/><path d="'+pieces[1]+'" fill="url(#tier'+it.rarity+')" stroke-width="2"/><path d="'+pieces[1]+'" fill="none" stroke="#fff9c8" stroke-width="1.2"/></g>'
+  return '<g data-gear="'+k+'" class="'+(k==='enchant'?'aura':it.upgrade>0||it.rarity>=3?'shine':'')+'" style="color:'+c+'"><path d="'+pieces[0]+'" fill="'+(k==='enchant'?'#47c9ef88':'#27314d')+'"/><path d="'+pieces[1]+'" fill="url(#tier'+it.rarity+')" stroke-width="2"/><path d="'+pieces[1]+'" fill="none" stroke="#fff9c8" stroke-width="1.2"/></g>'
  }).join('');
  let pet=gear.find(x=>x.slot==='pet');
  return '<div class="figure"><img class="base" alt="" src="body.webp"><svg viewBox="0 0 289 400" stroke="#111426" stroke-width="4" stroke-linejoin="bevel">'+paths+'</svg>'+(obj.shield?'<img class="buckler" src="shield.webp" alt="">':'')+(pet&&!portrait?'<img class="companion '+pet.kind+'" src="'+pet.kind+'.webp" alt="">':'')+'</div>'
 }
+
+// Integer transforms for hand-authored sprite cels. The original lit pixels
+// and every fitted gear layer are reused; the neutral sprite is never edited.
+// Values describe stance, torso, back upper arm/forearm, front upper arm/forearm.
+const heroCels={
+ fist:[
+  [-8,8,-7,10,-12,19,30], [-6,5,-5,7,-6,3,13],
+  [13,-7,13,-15,12,-48,-17], [18,-9,17,-22,8,-59,2],
+  [12,-4,9,-12,5,-38,-12], [3,5,-3,5,-6,8,22], [0,0,0,0,0,0,0]
+ ],
+ weapon:[
+  [-7,6,-9,22,49,19,9], [-6,1,-9,31,60,10,11],
+  [8,-7,11,-36,-10,-15,12], [16,-8,19,-57,-40,-23,8],
+  [11,-4,9,-38,-23,-12,10], [2,5,-3,8,19,5,14], [0,0,0,0,0,0,0]
+ ],
+ dagger:[
+  [-7,8,-8,12,-11,24,48], [-5,3,-8,13,-8,5,38],
+  [12,-7,15,-19,10,-51,-8], [15,-9,19,-20,9,-61,-1],
+  [9,-4,12,-12,6,-28,17], [2,5,-4,6,-7,13,22], [0,0,0,0,0,0,0]
+ ]
+};
+const heroSlices={
+ legs:'101,171 182,169 198,192 225,228 252,263 289,290 289,400 0,400 0,327 36,270 60,238 87,207',
+ core:'97,79 104,62 109,55 123,49 110,0 201,0 197,51 175,67 190,78 196,104 183,127 181,163 188,186 96,185 106,146 91,117 96,103 77,95',
+ rear:'56,77 80,69 105,67 112,88 103,108 91,125 73,139 52,156 39,142 45,122 49,101',
+ rearFore:'48,119 77,130 70,150 63,158 58,166 62,193 47,219 8,222 8,177 30,147',
+ front:'172,73 198,67 213,83 218,110 219,124 230,150 210,164 188,146 187,129 175,112',
+ frontFore:'192,126 223,128 233,140 242,151 254,157 289,151 289,201 240,201 212,185 196,166',
+};
+const celTiming=[0,85,174,240,332,445,535];
+let poseSerial=0;
+function poseSvg(tag,attrs={},parent){
+ const node=document.createElementNS('http://www.w3.org/2000/svg',tag);
+ for(const [key,value] of Object.entries(attrs))node.setAttribute(key,value);
+ if(parent)parent.append(node);
+ return node;
+}
+function poseBoard(src,width,height){
+ const root=poseSvg('svg',{viewBox:`0 0 ${width} ${height}`,'aria-hidden':'true',preserveAspectRatio:'none'});
+ root.classList.add('poseSprite');
+ root.style.cssText='position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;image-rendering:pixelated';
+ const defs=poseSvg('defs',{},root),id='attack-cel-'+(++poseSerial);
+ poseSvg('image',{id,href:src,width,height,preserveAspectRatio:'none'},defs);
+ function part(name,polygon,parent=root){
+  const clip=poseSvg('clipPath',{id:id+'-'+name},defs);
+  poseSvg('polygon',{points:polygon},clip);
+  const group=poseSvg('g',{},parent);
+  poseSvg('use',{href:'#'+id,'clip-path':`url(#${id}-${name})`},group);
+  return group;
+ }
+ return {root,part};
+}
+function heroPose(source){
+ const figure=source.querySelector('.figure'),base=figure?.querySelector('.base'),gear=figure?.querySelector(':scope > svg'),shield=figure?.querySelector('.buckler');
+ if(!base?.complete||!base.naturalWidth||!gear)return null;
+ const board=poseBoard(base.getAttribute('src'),289,400);
+ const rear=board.part('rear',heroSlices.rear),rearFore=board.part('rearFore',heroSlices.rearFore,rear);
+ const legs=board.part('legs',heroSlices.legs);
+ const core=board.part('core',heroSlices.core);
+ const front=board.part('front',heroSlices.front),frontFore=board.part('frontFore',heroSlices.frontFore,front);
+ const sword=poseSvg('g',{},board.root);
+ const attach={legs,knees:legs,bootL:legs,bootR:legs,shoulderL:front,shoulderR:rear,weapon:sword,dagger:frontFore,enchant:sword};
+ for(const layer of gear.children){
+  const copy=layer.cloneNode(true);
+  copy.setAttribute('stroke','#111426');copy.setAttribute('stroke-width','4');copy.setAttribute('stroke-linejoin','bevel');
+  (attach[layer.dataset.gear]||core).append(copy);
+ }
+ if(shield)poseSvg('image',{href:shield.getAttribute('src'),x:188,y:100,width:121,height:159},frontFore);
+ const equipped=gear.querySelector('[data-gear=weapon]')?'weapon':gear.querySelector('[data-gear=dagger]')?'dagger':'fist';
+ const frame=i=>{
+  const [x,y,torso,back,backElbow,arm,elbow]=heroCels[equipped][i];
+  const stance=`translate(${x} ${y}) rotate(${torso} 144 178)`;
+  core.setAttribute('transform',stance);
+  legs.setAttribute('transform',`translate(${Math.round(x/3)} 0) skewX(${Math.round(torso/2)})`);
+  rear.setAttribute('transform',stance+` rotate(${back} 87 91)`);
+  rearFore.setAttribute('transform',`rotate(${backElbow} 53 136)`);
+  // Wrist leads the blade independently of elbow rotation; the hilt stays in the fist.
+  const bladeFacing=[-25,-29,44,85,95,23,0][i];
+  const wrist=bladeFacing-torso-back-backElbow;
+  sword.setAttribute('transform',stance+` rotate(${back} 87 91) rotate(${backElbow} 53 136) rotate(${wrist} 38 182) translate(0 ${i===6?0:29})`);
+  front.setAttribute('transform',stance+` rotate(${arm} 195 96)`);
+  frontFore.setAttribute('transform',`rotate(${elbow} 209 139)`);
+ };
+ return {root:board.root,container:figure,original:[base,gear,shield].filter(Boolean),frame};
+}
+function monsterPose(source){
+ const base=source.querySelector(':scope > img');
+ if(!base?.complete||!base.naturalWidth)return null;
+ const board=poseBoard(base.getAttribute('src'),100,100);
+ const blob=source.classList.contains('slug')||source.classList.contains('bogbeast');
+ if(blob){
+  const body=board.part('body','0,0 100,0 100,100 0,100');
+  const cels=[[1.15,.74,5],[1.19,.7,5],[.78,1.27,-7],[1.07,1.13,-9],[1.17,.89,-4],[1.04,.96,0],[1,1,0]];
+  return {root:board.root,container:source,original:[base],frame(i){
+   const [x,y,shift]=cels[i];
+   body.setAttribute('transform',`translate(${50+shift} 100) scale(${x} ${y}) translate(-50 -100)`);
+  }};
+ }
+ const dragon=source.classList.contains('dragon')||source.classList.contains('veilwyrm');
+ const body=board.part('body',dragon?'36,0 100,0 100,100 0,100 0,76 17,60 24,36':'29,0 100,0 100,100 0,100 0,74 18,57');
+ const head=board.part('head',dragon?'0,0 49,0 33,29 31,53 24,74 0,80':'0,0 45,0 48,34 37,61 18,78 0,79');
+ const cels=dragon?
+  [[3,4,12,-5],[2,5,16,-7],[-7,-3,-21,7],[-12,5,-35,8],[-8,7,-20,4],[-3,2,-7,2],[0,0,0,0]]:
+  [[5,5,12,-7],[3,6,16,-9],[-7,-8,-12,13],[-13,-4,-20,13],[-7,4,-10,5],[-3,5,4,1],[0,0,0,0]];
+ return {root:board.root,container:source,original:[base],frame(i){
+  const [x,y,angle,bodyAngle]=cels[i];
+  body.setAttribute('transform',`translate(${Math.round(x/3)} ${Math.round(y/2)}) rotate(${bodyAngle} 57 78)`);
+  const bodyTransform=body.getAttribute('transform');
+  head.setAttribute('transform',bodyTransform+` translate(${Math.round(x/4)} ${Math.round(y/3)}) rotate(${Math.round(angle*.65)} 34 59)`);
+ }};
+}
+function runAttackCels(source){
+ const fighter=source.classList.contains('human');
+ const pose=fighter?heroPose(source):monsterPose(source);
+ if(!pose)return false;
+ const {root,container,original,frame}=pose;
+ const oldVisibility=original.map(el=>el.style.visibility);
+ original.forEach(el=>el.style.visibility='hidden');
+ const oldDepth=source.style.zIndex;
+ source.style.zIndex='6';
+ container.append(root);frame(0);
+ celTiming.slice(1).forEach((at,i)=>setTimeout(()=>{if(root.isConnected)frame(i+1)},at));
+ setTimeout(()=>{
+  root.remove();
+  original.forEach((el,i)=>el.style.visibility=oldVisibility[i]);
+  source.style.zIndex=oldDepth;
+ },570);
+ return true;
+}
+
 let audioCtx;
 function soundOn(){
  if(!audioCtx)audioCtx=new AudioContext();
@@ -87,9 +217,12 @@ function strike(last){
  if(!last)return;
  const source=document.getElementById(last.actor),first=document.getElementById(last.targets[0]);
  if(!first||!source)return;
- const dx=(first.offsetLeft-source.offsetLeft)*.7;
+ const aimed=first.offsetLeft-source.offsetLeft;
+ const dx=aimed*.67;
  if(!reduced){
-  source.animate([{transform:'translateX(0)'},{transform:'translateX('+(-dx*.06)+'px)',offset:.14},{transform:'translateX('+dx+'px)',offset:.36},{transform:'translateX('+dx*.94+'px)',offset:.45},{transform:'translateX(0)'}],{duration:640,easing:'ease-in-out'});
+  const animated=runAttackCels(source);
+  if(animated)source.animate([{transform:'translateX(0)'},{transform:'translateX('+(-aimed*.035)+'px)',offset:.18},{transform:'translateX('+(aimed*.14)+'px)',offset:.37},{transform:'translateX('+(aimed*.19)+'px)',offset:.47},{transform:'translateX(0)'}],{duration:550,easing:'ease-out'});
+  else source.animate([{transform:'translateX(0)'},{transform:'translateX('+(-dx*.06)+'px)',offset:.14},{transform:'translateX('+dx+'px)',offset:.36},{transform:'translateX('+dx*.94+'px)',offset:.45},{transform:'translateX(0)'}],{duration:640,easing:'ease-in-out'});
   chime(540,.17,.035,.024,135,'triangle')
  }
  for(const h of last.hits){

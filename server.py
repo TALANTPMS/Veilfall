@@ -24,6 +24,7 @@ else:
 
 PUBLIC = Path(__file__).resolve().parent / "public"
 TURN_MS = 2400
+REVIVE_TURNS = 2  # 4.8 seconds on the same deterministic AFK clock.
 BATCH = 600
 RARITIES = ("Обычный", "Необычный", "Редкий", "Эпический",
             "Мифический", "Легендарный", "Ультра", "Нереальный")
@@ -186,12 +187,20 @@ def next_xp(level):
     return 56 + 24 * level * level
 
 
-def new_battle(players, zone, number=1):
+def battle_health(battle):
+    return {hero["id"]: hero["hp"] for hero in battle.get("heroes", ())}
+
+
+def new_battle(players, zone, number=1, carry=None, revive_fallen=False):
     heroes = []
+    carry = carry or {}
     for p in players:
-        hp = p["maxHp"]
-        shield = hp // 3 if "shield" in p["skills"] else 0
-        heroes.append(dict(id=f"p{p['id']}", name=p["name"], hp=hp, maxHp=hp,
+        ident, cap = f"p{p['id']}", p["maxHp"]
+        hp = min(cap, carry.get(ident, cap))
+        if hp == 0 and revive_fallen:
+            hp = cap
+        shield = cap // 3 if hp > 0 and "shield" in p["skills"] else 0
+        heroes.append(dict(id=ident, name=p["name"], hp=hp, maxHp=cap,
                            shield=shield, wardUsed=bool(shield)))
     types = ZONES[zone-1][1]
     count = 1 if (zone == 1 or zone in BOSS_ZONES) else min(3, len(types) + len(players) - 1)
@@ -208,8 +217,12 @@ def new_battle(players, zone, number=1):
         hp = hp * (180 if number % 4 == 0 else 100) // 100
         enemies.append(dict(id=f"e{i}", name=MONSTERS[kind], type=kind,
                             hp=hp, maxHp=hp, shield=0, attack=10 + 5 * (zone - 1) // 2 + extra_attack))
-    return dict(heroes=heroes, enemies=enemies, turn=heroes[0]["id"], round=1,
-                number=number, last=None, outcome=None)
+    first = next((hero for hero in heroes if hero["hp"] > 0), heroes[0])
+    battle = dict(heroes=heroes, enemies=enemies, turn=first["id"], round=1,
+                  number=number, last=None, outcome=None)
+    if any(hero["hp"] == 0 for hero in heroes):
+        battle["reviveTurns"] = REVIVE_TURNS
+    return battle
 
 
 def enemy_threat(enemy, player):
@@ -357,9 +370,11 @@ class Game:
         return self.db.execute("INSERT INTO rooms(updated,leader,zone,active) VALUES(?,?,?,?)",
                                (now, leader, zone, active)).lastrowid
 
-    def _restart(self, r, now, text):
+    def _restart(self, r, now, text, carry=None):
         players = self._players(r["id"])
-        r.update(battle=new_battle(players, r["zone"]), updated=max(now, r["updated"]), partial=0)
+        carry = battle_health(r["battle"]) if carry is None else carry
+        r.update(battle=new_battle(players, r["zone"], carry=carry),
+                 updated=max(now, r["updated"]), partial=0)
         for p in players:
             self._event(p["id"], now, "info", text)
             self.db.execute("UPDATE players SET power=:power WHERE id=:id", p)
@@ -434,15 +449,24 @@ class Game:
         b = r["battle"]
         for _ in range(turns):
             at += TURN_MS
+            if b.get("reviveTurns", 0):
+                b["reviveTurns"] -= 1
+                if b["reviveTurns"] == 0:
+                    b = new_battle(players, r["zone"], b["number"] + bool(b["outcome"]),
+                                   battle_health(b), revive_fallen=True)
+                continue
             if b["outcome"]:
-                # Show the new opponents before the first hit, including one-hit encounters.
-                b = new_battle(players, r["zone"], b["number"] + 1)
+                # Only a fallen hero revives. Survivors retain their actual HP.
+                b = new_battle(players, r["zone"], b["number"] + 1,
+                               battle_health(b), revive_fallen=True)
                 continue
             kind = combat_step(b, players, at)
             for p in players:
                 self._event(p["id"], at, "hit", b["last"]["text"])
                 if kind != "hit":
                     self._finish(p, r["zone"], at, kind)
+            if kind != "hit" and any(h["hp"] == 0 for h in b["heroes"]):
+                b["reviveTurns"] = REVIVE_TURNS
         for p in players:
             p["elapsed"] += at - r["updated"]
             self.db.execute("""UPDATE players SET elapsed=:elapsed, level=:level, xp=:xp, coins=:coins,
@@ -580,14 +604,16 @@ class Game:
             require(not r["code"], "Сначала выйдите из своей группы")
             require(len(self._players(destination["id"])) < 3, "В группе уже три героя", 409)
             require(p["level"] >= destination["zone"], "Сначала откройте зону этой группы")
+            carry = {**battle_health(r["battle"]), **battle_health(destination["battle"])}
             self._stamp(self._room(r["id"]), now)
             self._stamp(destination, now)
             self.db.execute("UPDATE players SET room=? WHERE id=?", (destination["id"], pid))
             self.db.execute("DELETE FROM rooms WHERE id=?", (r["id"],))
-            self._restart(destination, now, f"{p['name']} в группе · Новый бой")
+            self._restart(destination, now, f"{p['name']} в группе · Новый бой", carry)
             return destination
         require(r["code"], "Вы уже играете соло")
         self._stamp(r, now)
+        carry = battle_health(r["battle"])
         solo_id = self._new_room(now, pid, r["zone"], False)
         self.db.execute("UPDATE players SET room=? WHERE id=?", (solo_id, pid))
         others = self._players(r["id"])
@@ -598,7 +624,7 @@ class Game:
         else:
             self.db.execute("DELETE FROM rooms WHERE id=?", (r["id"],))
         solo = self._room(solo_id)
-        self._restart(solo, now, "Соло · Охота на паузе")
+        self._restart(solo, now, "Соло · Охота на паузе", carry)
         return solo
 
     def action(self, token, data):
@@ -679,7 +705,9 @@ class Game:
                               for gear in m["gear"]]
         battle = dict(**r["battle"], zone=r["zone"], active=bool(r["active"]),
                       catchingUp=self._behind(r, now), duration=TURN_MS,
-                      remaining=max(0, TURN_MS - r["partial"] - fraction))
+                                             remaining=max(0, TURN_MS - r["partial"] - fraction),
+                       reviveRemaining=max(0, r["battle"].get("reviveTurns", 0) * TURN_MS
+                                           - r["partial"] - fraction))
         battle["enemies"] = [
             dict(enemy, level=r["zone"])
             for enemy in battle["enemies"]

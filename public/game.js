@@ -123,7 +123,7 @@ function battle(){
  $('land').className='scene '+zoneBg(z)+' zone'+z.id+(b.active?'':' paused');
  put('meta',`<span>Бой №${b.number}</span><span>Раунд ${b.round}</span>`);
  const t=[...b.heroes,...b.enemies].find(h=>h.id===b.turn);
- const msg=b.catchingUp?'Расчёт боёв':!b.active?'Пауза':b.outcome==='win'?'Победа!':b.outcome==='loss'?'Поражение':t?.id==='p'+m.id?'Ваш ход':'Ход · '+t?.name;
+ const msg=b.catchingUp?'Расчёт боёв':!b.active?'Пауза':b.outcome==='win'?(b.reviveRemaining>0?'Победа · Возрождение':'Победа!'):b.reviveRemaining>0?(b.outcome==='loss'?'Поражение · Возрождение':'Возрождение отряда'):b.outcome==='loss'?'Поражение':t?.id==='p'+m.id?'Ваш ход':'Ход · '+t?.name;
  put('turn',`<div class="turnBox">${I(b.outcome?'cup':'battle',16)}<strong>${msg}</strong><span id="seconds"></span><div id="timer"></div></div>`);
  tick();
  put('actors',b.heroes.map(combatant).join('')+b.enemies.map(combatant).join(''));
@@ -160,8 +160,10 @@ function latestAttack(b){
 function tick(){
  if(!S||!$('timer'))return;
  const b=S.battle,left=b.active?Math.max(0,deadline-performance.now()):b.remaining;
- $('seconds').textContent=b.active?(left/1000).toFixed(1)+' с':'';
- $('timer').style.width=(left/b.duration*100)+'%'
+  const reviving=b.reviveRemaining>0;
+  const shown=reviving?Math.max(0,b.reviveRemaining-(b.remaining-left)):left;
+ $('seconds').textContent=b.active?(shown/1000).toFixed(1)+' с':'';
+ $('timer').style.width=(shown/(reviving?b.duration*2:b.duration)*100)+'%'
 }
 setInterval(tick,90);
 setInterval(()=>{if(S?.battle.active&&performance.now()>=deadline-5)poll()},105);

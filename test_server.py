@@ -207,6 +207,41 @@ class EngineTests(unittest.TestCase):
             self.assertAlmostEqual(zone["petChance"],
                                    sum(zone["chances"]) * (0.005 if zone["id"] > 2 else 0))
 
+    def test_persistent_hp_first_loss_and_exact_revive(self):
+        self.clock.turns(5)
+        win = self.state()
+        self.assertEqual((win["battle"]["outcome"], win["battle"]["heroes"][0]["hp"]), ("win", 38))
+        self.clock.turns(1)
+        self.assertEqual(self.state()["battle"]["heroes"][0]["hp"], 38)
+        self.clock.turns(14)
+        death = self.state()
+        b = death["battle"]
+        self.assertEqual((b["number"], b["outcome"], b["heroes"][0]["hp"]), (4, "loss", 0))
+        self.assertGreater(b["enemies"][0]["hp"], 0)
+        self.assertEqual((death["me"]["wins"], death["me"]["losses"]), (3, 1))
+        self.assertEqual((death["me"]["xp"], death["me"]["coins"]), (3, 18))
+        self.assertEqual(b["reviveRemaining"], 4800)
+        self.clock.ms += 4799
+        still_down = self.state()["battle"]
+        self.assertEqual((still_down["heroes"][0]["hp"], still_down["reviveRemaining"]), (0, 1))
+        self.clock.ms += 1
+        restored = self.state()["battle"]
+        self.assertEqual((restored["number"], restored["heroes"][0]["hp"], restored["reviveRemaining"]),
+                         (5, 54, 0))
+
+    def test_party_restart_keeps_existing_health(self):
+        self.clock.turns(5)
+        hp = self.state()["battle"]["heroes"][0]["hp"]
+        second = self.game.login("Party HP")["token"]
+        code = self.action("create")["party"]["code"]
+        joined = self.action("join", second, code=code)
+        self.assertEqual([h["hp"] for h in joined["battle"]["heroes"]], [hp, 54])
+        self.clock.turns(3)
+        injured = self.state()["battle"]["heroes"]
+        solo = self.action("leave")
+        self.assertEqual(solo["battle"]["heroes"][0]["hp"], injured[0]["hp"])
+        self.assertEqual(self.state(second)["battle"]["heroes"][0]["hp"], injured[1]["hp"])
+
     def test_starter_cannot_unlock_second_zone_in_first_15_minutes(self):
         self.clock.turns(375)
         me = self.state()["me"]
