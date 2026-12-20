@@ -174,13 +174,14 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden){prior='';
 function rarity(it){
  return `<span class="rarity" style="color:${palette[it.rarity]}">${S.rarities[it.rarity]}</span>`
 }
-const COMMON_ITEM_ATLAS=['weapon','shield','dagger','head','shoulderL','shoulderR','chest','belt','legs','knees','bootL','bootR','enchant','decor','hawk','hound'];
+const ITEM_ATLAS_ORDER=['weapon','shield','dagger','head','shoulderL','shoulderR','chest','belt','legs','knees','bootL','bootR','enchant','decor','hawk','hound'];
 function atlasIcon(it){
- if(it.rarity!==0)return '';
- const i=COMMON_ITEM_ATLAS.indexOf(it.kind);
+ const tier=it.rarity;
+ if(!Number.isInteger(tier)||tier<0||tier>=gearAtlases.length||!gearAtlases[tier])return '';
+ const i=ITEM_ATLAS_ORDER.indexOf(it.kind);
  if(i<0)return '';
  const xy=['0%','33.333333%','66.666667%','100%'];
- return `<span class="gearSprite" aria-hidden="true" style="--gear-x:${xy[i%4]};--gear-y:${xy[Math.floor(i/4)]}"></span>`
+ return `<span class="gearSprite" aria-hidden="true" style="--gear-image:url(${gearAtlases[tier]});--gear-x:${xy[i%4]};--gear-y:${xy[Math.floor(i/4)]}"></span>`
 }
 function itemIcon(it){
  const icon=atlasIcon(it)||(it.slot==='pet'||it.kind==='shield'?`<img src="${it.kind}.webp" alt="">`:I(it.kind,30));
