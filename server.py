@@ -22,9 +22,10 @@ from urllib.parse import unquote, urlsplit
 from zlib import crc32
 
 if __package__:
-    from . import npc_effects, wallet
+    from . import npc_effects, veil, wallet
 else:
     import npc_effects
+    import veil
     import wallet
 
 PUBLIC = Path(__file__).resolve().parent / "public"
@@ -159,6 +160,16 @@ CREATE TABLE IF NOT EXISTS lots (
  seller INTEGER NOT NULL REFERENCES players, price INTEGER NOT NULL CHECK(price>0), expires INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS seller_lots ON lots(seller);
+CREATE TABLE IF NOT EXISTS chests (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, player INTEGER NOT NULL REFERENCES players,
+ first INTEGER NOT NULL, last INTEGER NOT NULL, zone INTEGER NOT NULL, height INTEGER NOT NULL, hash TEXT
+);
+CREATE INDEX IF NOT EXISTS sealed_chests ON chests(height) WHERE hash IS NULL;
+CREATE INDEX IF NOT EXISTS player_chests ON chests(player);
+CREATE TABLE IF NOT EXISTS proofs (
+ item INTEGER PRIMARY KEY REFERENCES items ON DELETE CASCADE, chest INTEGER NOT NULL, hero INTEGER NOT NULL,
+ win INTEGER NOT NULL, zone INTEGER NOT NULL, height INTEGER NOT NULL, hash TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS events (
  id INTEGER PRIMARY KEY, player INTEGER NOT NULL REFERENCES players, at INTEGER NOT NULL,
  kind TEXT NOT NULL, text TEXT NOT NULL
@@ -200,6 +211,18 @@ def base_price(slot, tier):
     return COSTS[tier] * (5 if slot == "pet" else 1)
 
 
+def proof_of(item):
+    """Everything needed to recompute this item from a public block, or None."""
+    if not item.get("proofHash"):
+        return None
+    return dict(hero=item["proofHero"], win=item["proofWin"], zone=item["proofZone"],
+                height=item["proofHeight"], hash=item["proofHash"])
+
+
+ITEM_WITH_PROOF = """i.*, c.hero AS proofHero, c.win AS proofWin, c.zone AS proofZone,
+    c.height AS proofHeight, c.hash AS proofHash"""
+
+
 def catalog(item):
     slot, kind, skill, attack, armor, hp, name = EQUIPMENT[item["variant"]]
     tier, plus = item["rarity"], item["upgrade"]
@@ -214,6 +237,7 @@ def catalog(item):
     return dict(id=item["id"], slot=slot, kind=kind, name=name, rarity=tier, skill=skill,
                 attack=attack, armor=armor, hp=hp, base=base,
                 upgrade=plus, cost=cost, equipped=bool(item["equipped"]), listed=bool(item.get("listed")),
+                variant=item["variant"], proof=proof_of(item),
                 sellable=tier >= MIN_TRADE_RARITY,
                 salvage=SALVAGE[tier] if tier < len(SALVAGE) else 0)
 
@@ -417,7 +441,10 @@ def combat_step(battle, players, at):
 
 class Game:
     """SQLite is authoritative. A transaction covers the clock, combat and all awards."""
-    def __init__(self, db_path, clock=time.time, rng=None, *, snapshot=None):
+    def __init__(self, db_path, clock=time.time, rng=None, *, snapshot=None, beacon=None):
+        # With a beacon every victory is sealed to a future testnet block. Without one
+        # (demo and tests) the server rolls at once and the item carries no proof.
+        self.beacon, self._opened_at = beacon, None
         self.clock = clock
         self.rng = rng if rng is not None else random.SystemRandom()
         self.lock = threading.RLock()
@@ -564,6 +591,51 @@ class Game:
             self._restart(r, now, HUNT_STARTED)
             return dict(token=token, state=self._snapshot(pid, r, now))
 
+    def _seal(self, p, zone):
+        """Promise the block before it exists. Victories in a row share one row."""
+        height = self.beacon.target()
+        row = self._one("""SELECT id FROM chests WHERE player=? AND last=? AND zone=? AND height=?
+                           AND hash IS NULL""", p["id"], p["wins"] - 1, zone, height)
+        if row:
+            self.db.execute("UPDATE chests SET last=? WHERE id=?", (p["wins"], row["id"]))
+        else:
+            self.db.execute("INSERT INTO chests(player,first,last,zone,height) VALUES(?,?,?,?,?)",
+                            (p["id"], p["wins"], p["wins"], zone, height))
+
+    def _open_chests(self, now):
+        """Open whatever the mined blocks have decided, for every hero."""
+        if not self.beacon or not self.beacon.online():
+            return
+        # Sealed while the network was away: the block is named only now, so it is still unknown.
+        self.db.execute("UPDATE chests SET height=? WHERE height=0 AND hash IS NULL", (self.beacon.target(),))
+        for c in self._all("""SELECT c.*,p.name FROM chests c JOIN players p ON p.id=c.player
+                              WHERE c.hash IS NULL AND c.height<=? ORDER BY c.id LIMIT 200""",
+                           self.beacon.tip - veil.DEPTH):
+            block = self.beacon.hash(c["height"])
+            if not block:
+                continue
+            self.db.execute("UPDATE chests SET hash=? WHERE id=?", (block, c["id"]))
+            for win in range(c["first"], c["last"] + 1):
+                found = veil.loot(drop_weights(c["zone"], win), c["zone"],
+                                  *veil.rolls(block, c["player"], win, c["zone"]))
+                if found:
+                    item = self._award(c["player"], c["name"], *found, now, f"Блок {c['height']}")
+                    self.db.execute("INSERT INTO proofs VALUES(?,?,?,?,?,?,?)",
+                                    (item, c["id"], c["player"], win, c["zone"], c["height"], block))
+            self.db.execute("UPDATE players SET opened=opened+? WHERE id=?",
+                            (c["last"] - c["first"] + 1, c["player"]))
+            self.db.execute("""DELETE FROM chests WHERE player=? AND hash IS NOT NULL AND id < (
+                SELECT id FROM chests WHERE player=? ORDER BY id DESC LIMIT 1 OFFSET 199)""",
+                (c["player"], c["player"]))
+
+    def _award(self, pid, name, tier, variant, at, source="Добыча"):
+        slot, title = EQUIPMENT[variant][0], EQUIPMENT[variant][6]
+        item = self.db.execute("INSERT INTO items(owner,slot,variant,rarity) VALUES(?,?,?,?)",
+                               (pid, slot, variant, tier)).lastrowid
+        self.db.execute("INSERT INTO feed(name,item,rarity,at) VALUES(?,?,?,?)", (name, title, tier, at))
+        self._event(pid, at, "drop", f"{source} · {title} · {RARITIES[tier]}")
+        return item
+
     def _drop(self, p, zone, at):
         # Count resolutions, including empty ones. A pending chest is not opened.
         p["opened"] += 1
@@ -575,12 +647,7 @@ class Game:
                     variant = 14 if variant_roll < 0.9975 else 15
                 else:
                     variant = int(variant_roll * 14 / (0.995 if zone >= 3 else 1))
-                slot, _, _, _, _, _, name = EQUIPMENT[variant]
-                self.db.execute("INSERT INTO items(owner,slot,variant,rarity) VALUES(?,?,?,?)",
-                                (p["id"], slot, variant, tier))
-                self.db.execute("INSERT INTO feed(name,item,rarity,at) VALUES(?,?,?,?)",
-                                (p["name"], name, tier, at))
-                self._event(p["id"], at, "drop", f"Добыча · {name} · {RARITIES[tier]}")
+                self._award(p["id"], p["name"], tier, variant, at)
                 return
             roll -= weight
 
@@ -602,7 +669,10 @@ class Game:
             p.update(stats(p, p["gear"]))
             text += f" · Уровень {p['level']}"
         self._event(p["id"], at, kind, text)
-        self._drop(p, zone, at)
+        if self.beacon:
+            self._seal(p, zone)
+        else:
+            self._drop(p, zone, at)
 
     def _advance(self, r, now):
         if not r["active"] or now <= r["updated"]:
@@ -656,12 +726,20 @@ class Game:
             with self._transaction() as now:
                 if self._one("SELECT id FROM rooms WHERE id=?", row["id"]):
                     self._advance(self._room(row["id"]), now)
+        if self.beacon and self._opened_at != self.beacon.tip:
+            with self._transaction() as now:
+                tip = self.beacon.tip
+                self._open_chests(now)
+                # Look again on the next tick while an older block is still being fetched.
+                waiting = self._one("SELECT 1 FROM chests WHERE hash IS NULL AND height<=?", tip - veil.DEPTH)
+                self._opened_at = None if waiting else tip
 
     def state(self, token):
         with self._transaction() as now:
             p = self._auth(token)
             r = self._room(p["room"])
             self._advance(r, now)
+            self._open_chests(now)
             return self._snapshot(p["id"], r, now)
 
     @staticmethod
@@ -860,6 +938,22 @@ class Game:
                     raise GameError("Неизвестное действие")
                 return self._snapshot(pid, r, now)
 
+    def _chain(self):
+        if not self.beacon:
+            return None
+        return dict(tip=self.beacon.tip, online=self.beacon.online(), depth=veil.DEPTH,
+                    firstChances=[n / 10000 for n in FIRST_CHEST])
+
+    def _chests(self, pid):
+        """Every sealed chest and the last eight opened ones, newest first."""
+        rows = self._all("""SELECT id,first,last,zone,height,hash FROM chests
+                            WHERE player=? AND hash IS NULL ORDER BY id DESC LIMIT 50""", pid)
+        rows += self._all("""SELECT id,first,last,zone,height,hash FROM chests
+                             WHERE player=? AND hash IS NOT NULL ORDER BY id DESC LIMIT 8""", pid)
+        for row in rows:
+            row["items"] = [p["item"] for p in self._all("SELECT item FROM proofs WHERE chest=?", row["id"])]
+        return rows
+
     @staticmethod
     def _behind(r, now):
         return bool(r["active"] and now - r["updated"] + r["partial"] >= TURN_MS)
@@ -886,10 +980,10 @@ class Game:
         fraction = max(0, now - r["updated"]) if r["active"] else 0
         me.update(nextXp=next_xp(p["level"]), maxZone=min(len(ZONES), p["level"]),
                   seconds=(p["elapsed"] + fraction) // 1000)
-        items = [catalog(it) for it in self._all("""SELECT i.*,l.id AS listed FROM items i
-            LEFT JOIN lots l ON l.item=i.id WHERE i.owner=? ORDER BY i.id DESC""", pid)]
-        offers = self._all("""SELECT i.*, l.id AS listed,l.price,l.seller,l.expires FROM lots l
-                              JOIN items i ON i.id=l.item ORDER BY l.id DESC""")
+        items = [catalog(it) for it in self._all(f"""SELECT {ITEM_WITH_PROOF},l.id AS listed FROM items i
+            LEFT JOIN lots l ON l.item=i.id LEFT JOIN proofs c ON c.item=i.id WHERE i.owner=? ORDER BY i.id DESC""", pid)]
+        offers = self._all(f"""SELECT {ITEM_WITH_PROOF}, l.id AS listed,l.price,l.seller,l.expires FROM lots l
+                              JOIN items i ON i.id=l.item LEFT JOIN proofs c ON c.item=i.id ORDER BY l.id DESC""")
         market = [dict(id=it["listed"], price=it["price"], mine=it["seller"] == pid,
                        shop=it["seller"] == KEEPER_ID, expiresAt=it["expires"], item=catalog(it)) for it in offers]
         party = dict(code=r["code"], leader=r["leader"],
@@ -932,6 +1026,7 @@ class Game:
         return dict(season=True, me=me, items=items, zones=ZONE_INFO, rarities=RARITIES, party=party,
                     battle=battle, enemyThreats={e["id"]: enemy_threat(e, p) for e in battle["enemies"]},
                     log=log, results=results, market=market, feed=feed, ranks=ranks,
+                    chain=self._chain(), chests=self._chests(pid),
                     wallet=wallet.info(self, p["id"]))
 
 
@@ -1059,8 +1154,11 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--db", default=str(PUBLIC.parent / "game.sqlite3"))
+    parser.add_argument("--offline-loot", action="store_true",
+                        help="roll loot on this server instead of waiting for testnet blocks")
     args = parser.parse_args()
-    game = Game(args.db)
+    beacon = None if args.offline_loot else veil.Beacon()
+    game = Game(args.db, beacon=beacon)
     stop = threading.Event()
 
     def worker():
@@ -1084,6 +1182,8 @@ def main():
             stop.set()
             thread.join()
             stop_wallet()
+            if beacon:
+                beacon.close()
             game.close()
 
 

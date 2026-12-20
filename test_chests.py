@@ -1,0 +1,193 @@
+"""Chests are sealed to a block that does not exist yet and opened by its hash."""
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import server
+import veil
+
+CERTAIN = (0, 1_000_000, 0, 0, 0, 0, 0, 0)
+
+
+class FakeBeacon:
+    def __init__(self, tip=100):
+        self.tip, self.up, self.missing = tip, True, set()
+
+    @staticmethod
+    def of(height):
+        return hashlib.sha256(str(height).encode()).hexdigest()
+
+    def online(self):
+        return self.up
+
+    def target(self):
+        return self.tip + veil.AHEAD if self.up else 0
+
+    def hash(self, height):
+        return None if height in self.missing or height > self.tip - veil.DEPTH else self.of(height)
+
+
+class Chests(unittest.TestCase):
+    def setUp(self):
+        self.now, self.beacon = 1000.0, FakeBeacon()
+        self.game = server.Game(":memory:", clock=lambda: self.now, beacon=self.beacon)
+        self.addCleanup(self.game.close)
+        self.token = self.game.login("Aru")["token"]
+
+    def play(self, seconds=0):
+        self.now += seconds
+        return self.game.state(self.token)
+
+    def test_nothing_drops_before_the_promised_block_has_one_on_top(self):
+        state = self.play(120)
+        wins, chest = state["me"]["wins"], state["chests"][0]
+        self.assertGreater(wins, 1)
+        self.assertEqual((chest["first"], chest["last"], chest["height"], chest["hash"], chest["items"]),
+                         (1, wins, 100 + veil.AHEAD, None, []))
+        for _ in range(veil.AHEAD):
+            self.beacon.tip += 1
+            state = self.play()
+            self.assertEqual((state["items"], state["me"]["opened"]), ([], 0))
+        self.beacon.tip += veil.DEPTH
+        state = self.play()
+        self.assertEqual(state["me"]["opened"], wins)
+        self.assertEqual(state["chests"][0]["hash"], self.beacon.of(103))
+        # The first victory always brings something. The block decides what.
+        first = state["items"][-1]
+        self.assertEqual((first["proof"]["win"], first["proof"]["height"]), (1, 103))
+        self.assertIn(first["rarity"], (0, 1))
+        self.assertIn(first["id"], state["chests"][0]["items"])
+
+    def test_every_item_can_be_recomputed_and_a_change_is_noticed(self):
+        with patch.object(server, "ZONES", [(n, f, CERTAIN) for n, f, _ in server.ZONES]):
+            self.play(300)
+            self.beacon.tip += 4
+            state = self.play()
+            self.assertEqual(len(state["items"]), state["me"]["wins"])
+            for item in state["items"]:
+                proof = item["proof"]
+                weights = server.drop_weights(proof["zone"], proof["win"])
+                again = veil.loot(weights, proof["zone"], *veil.rolls(
+                    self.beacon.of(proof["height"]), proof["hero"], proof["win"], proof["zone"]))
+                self.assertEqual(again, [item["rarity"], item["variant"]])
+        original = veil.rolls("ab" * 32, 7, 41, 3)
+        for changed in (("aa" + "ab" * 31, 7, 41, 3), ("ab" * 32, 8, 41, 3),
+                        ("ab" * 32, 7, 42, 3), ("ab" * 32, 7, 41, 4)):
+            self.assertNotEqual(veil.rolls(*changed), original)
+
+    def test_every_victory_is_sealed_and_opened_exactly_once(self):
+        for _ in range(25):
+            self.play(37)
+            self.beacon.tip += 1
+        self.beacon.tip += 5
+        wins = self.play()["me"]["wins"]
+        rows = self.game._all("SELECT * FROM chests ORDER BY id")
+        self.assertEqual([w for r in rows for w in range(r["first"], r["last"] + 1)], list(range(1, wins + 1)))
+        before = self.play()
+        self.beacon.tip += 5
+        self.game.tick()
+        after = self.play()
+        self.assertEqual(after["me"]["opened"], wins)
+        self.assertEqual(after["items"], before["items"])
+
+    def test_without_the_network_combat_goes_on_and_chests_wait(self):
+        self.beacon.up = False
+        state = self.play(120)
+        self.assertGreater(state["me"]["wins"], 0)
+        self.assertEqual((state["items"], state["chain"]["online"]), ([], False))
+        self.assertEqual({c["height"] for c in state["chests"]}, {0})
+        # Blocks mined during the outage are known by now and must not decide anything.
+        self.beacon.tip, self.beacon.up = 180, True
+        state = self.play()
+        self.assertEqual(({c["height"] for c in state["chests"]}, state["items"]), ({183}, []))
+        self.beacon.tip = 184
+        self.assertEqual(self.play()["me"]["opened"], state["me"]["wins"])
+
+    def test_restart_keeps_the_promise_and_absent_heroes_get_their_loot(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / "game.sqlite3")
+            game = server.Game(path, clock=lambda: self.now, beacon=self.beacon)
+            token = game.login("Bolat")["token"]
+            self.now += 120
+            wins = game.state(token)["me"]["wins"]
+            game.close()
+            self.beacon.tip, self.beacon.missing = 160, {103}
+            game = server.Game(path, clock=lambda: self.now, beacon=self.beacon)
+            game.tick()
+            self.assertEqual(game._one("SELECT opened FROM players WHERE id=1")["opened"], 0)
+            self.beacon.missing = set()
+            game.tick()                     # Nobody is connected. The tip has not moved either.
+            self.assertEqual(game._one("SELECT opened FROM players WHERE id=1")["opened"], wins)
+            self.assertEqual(game.state(token)["items"][-1]["proof"]["height"], 103)
+            game.close()
+
+    def test_proof_travels_with_the_item_and_salvage_removes_it(self):
+        with patch.object(server, "ZONES", [(n, f, CERTAIN) for n, f, _ in server.ZONES]):
+            self.play(200)
+            self.beacon.tip += 4
+            items = self.play()["items"]
+        self.game.action(self.token, dict(action="salvage", item=items[0]["id"]))
+        self.assertIsNone(self.game._one("SELECT * FROM proofs WHERE item=?", items[0]["id"]))
+        self.game.db.execute("UPDATE items SET rarity=2 WHERE id=?", (items[1]["id"],))
+        self.game.action(self.token, dict(action="sell", item=items[1]["id"], price=500_000))
+        other = self.game.login("Saya")["token"]
+        lot = next(l for l in self.game.state(other)["market"] if not l["shop"])
+        self.assertEqual(lot["item"]["proof"], items[1]["proof"])
+
+    def test_shared_vectors(self):
+        data = json.loads((Path(__file__).parent / "vectors.json").read_text(encoding="utf-8"))
+        self.assertGreater(len(data["vectors"]), 100)
+        for case in data["vectors"]:
+            self.assertEqual(getattr(veil, case["fn"])(*case["args"]), case["expected"])
+
+
+class BeaconTests(unittest.TestCase):
+    def setUp(self):
+        self.time, self.blocks, self.paths = 0, {}, []
+        self.beacon = veil.Beacon(thread=False, clock=lambda: self.time)
+        self.beacon._get = self.answer
+
+    def answer(self, path):
+        self.paths.append(path)
+        if not self.blocks:
+            raise OSError("no network")
+        if path.startswith("/blocks"):
+            return dict(blocks=[dict(height=str(h), hash=self.blocks[h]) for h in sorted(self.blocks)[-20:]])
+        height = int(path.rsplit("/", 1)[1])
+        return dict(height=str(height), hash=self.blocks[height])
+
+    def mine(self, *heights):
+        self.blocks.update({h: FakeBeacon.of(h) for h in heights})
+        self.beacon.refresh()
+
+    def test_tip_itself_is_never_trusted(self):
+        self.mine(*range(80, 101))
+        self.assertEqual((self.beacon.tip, self.beacon.target()), (100, 103))
+        self.assertIsNone(self.beacon.hash(100))
+        self.assertEqual(self.beacon.hash(99), FakeBeacon.of(99))
+        self.mine(101)
+        self.assertEqual(self.beacon.hash(100), FakeBeacon.of(100))
+
+    def test_older_blocks_are_fetched_on_demand(self):
+        self.mine(*range(50, 101))
+        self.assertIsNone(self.beacon.hash(55))
+        self.beacon.refresh()
+        self.assertEqual(self.beacon.hash(55), FakeBeacon.of(55))
+        self.assertEqual(self.paths.count("/block/55"), 1)
+
+    def test_outage_and_bad_answers(self):
+        self.mine(*range(80, 101))
+        self.time = veil.STALE + 1
+        self.assertEqual((self.beacon.online(), self.beacon.target()), (False, 0))
+        for broken in ({}, {101: "not a hash"}, {101: "ab"}):
+            self.blocks = broken
+            self.beacon.refresh()
+            self.assertFalse(self.beacon.online())
+        self.assertEqual(self.beacon.tip, 100)
+
+
+if __name__ == "__main__":
+    unittest.main()
