@@ -453,11 +453,14 @@ function runAttackCels(source,aimed,target){
   const direction=aimed<0?-1:1;
   frame(3);
   const [tipX,tipY]=(sword&&blade?.()?.[1])||[258,177];
-  const bounds=container.getBoundingClientRect(),enemy=target?.getBoundingClientRect();
-  const bladeX=bounds.left+(direction>0?tipX:289-tipX)*bounds.width/289;
-  const contact=enemy?enemy.left+enemy.width*(direction>0?.24:.76):bladeX+aimed*.65;
-  const advance=direction*Math.max(0,(contact-bladeX)*direction);
-  root.dataset.contactY=bounds.top+tipY*bounds.height/400;
+  const enemy=target?.getBoundingClientRect();
+  // Measure against the painted SVG, including the actor's centering and facing.
+  const point=new DOMPoint(tipX,tipY).matrixTransform(root.getScreenCTM());
+  const contact=enemy?enemy.left+enemy.width*(direction>0?.24:.76):point.x+aimed*.65;
+  // The arena anchor is the actor's center; the moving sheet starts half a box behind it.
+  const centering=source.offsetWidth/2;
+  const advance=direction*Math.max(0,(contact-point.x)*direction+centering);
+  root.dataset.contactY=point.y;
   frame(1);
   schedule(155,()=>{
    const windup=sword?blade?.():null;
@@ -465,13 +468,14 @@ function runAttackCels(source,aimed,target){
    if(sword)paintBladeSweep(root,windup,blade?.());
   });
   schedule(232,()=>frame(4));
+  const move=x=>'calc(-50% + '+x+'px) 0px';
   source.animate([
-   {transform:'translateX(0)',offset:0},
-   {transform:'translateX('+(-direction*Math.min(6,Math.abs(aimed)*.06))+'px)',offset:.12,easing:'cubic-bezier(.28,.16,.25,1)'},
-   {transform:'translateX('+advance+'px)',offset:.30},
-   {transform:'translateX('+advance+'px)',offset:.51,easing:'cubic-bezier(.4,0,.16,1)'},
-   {transform:'translateX(0)',offset:1}
-  ],{duration:515, easing:'linear'});
+   {translate:move(0),offset:0},
+   {translate:move(-direction*Math.min(6,Math.abs(aimed)*.06)),offset:.12,easing:'cubic-bezier(.28,.16,.25,1)'},
+   {translate:move(advance),offset:.30},
+   {translate:move(advance),offset:.51,easing:'cubic-bezier(.4,0,.16,1)'},
+   {translate:move(0),offset:1}
+  ],{duration:515,easing:'linear'});
  }else{
   frame(0);
   celTiming.slice(1).forEach((at,i)=>schedule(at,()=>frame(i+1)));
