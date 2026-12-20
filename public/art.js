@@ -178,17 +178,34 @@ const metals = document.createElementNS("http://www.w3.org/2000/svg","svg");
 metals.style.cssText='position:absolute;width:0;height:0;pointer-events:none';
 metals.innerHTML='<defs>'+palette.map((c,i)=>'<linearGradient id="tier'+i+'" x1="0%" y1="0%" x2="70%" y2="100%"><stop stop-color="#fff6cd"/><stop offset="28%" stop-color="'+c+'"/><stop offset="47%" stop-color="#fbfaff"/><stop offset="49%" stop-color="'+c+'"/><stop offset="80%" stop-color="'+c+'"/><stop offset="100%" stop-color="#253052"/></linearGradient>').join('')+'</defs>';
 document.body.append(metals);
+// Final artwork uses the canonical facing-right body, x/y 289x400.
+// "Left" is the hero's anatomical left: the viewer-right hand in this pose.
+const helmetSkin='0,58 111,58 132,51 145,38 158,31 183,31 196,48 197,59 289,59 289,400 0,400';
+const helmetCss=helmetSkin.split(' ').map(pt=>pt.split(',').map((v,i)=>(100*Number(v)/(i?400:289)).toFixed(2)+'%').join(' ')).join(',');
+const handKind={weapon:'left',dagger:'right',shield:'right',enchant:'left'};
+function fallbackHand(kind,markup,common){
+ // Adjust the legacy art only. Exported fitted sprites already use these hand anchors.
+ const offsets={weapon:common?'218 -9':'218 26',dagger:common?'-212 14':'-212 30',shield:common?'-207 18':'0 0',enchant:common?'215 -8':'215 -12'};
+ return offsets[kind]?'<g transform="translate('+offsets[kind]+')">'+markup+'</g>':markup;
+}
 function figure(gear=[],portrait=false){
  const obj=Object.fromEntries(gear.map(it=>[it.kind,it]));
  const paths=Object.entries({...layers,shield:''}).map(([k,ps])=>{
   const it=obj[k]; if(!it)return '';
-  if(it.rarity===0)return '<g data-gear="'+k+'" data-fitted="common">'+commonGear(k)+'</g>';
+  const fitted=typeof fittedGearMarkup==='function'?fittedGearMarkup(k,it.rarity):'';
+  const hand=handKind[k]?' data-hand="'+handKind[k]+'"':'';
+  const tag='<g data-gear="'+k+'"'+hand;
+  if(fitted)return tag+' data-fitted="sprite">'+fitted+'</g>';
+  if(it.rarity===0)return tag+' data-fitted="common">'+fallbackHand(k,commonGear(k),true)+'</g>';
+  if(k==='shield')return tag+'><image href="shield.webp" x="-4" y="131" width="93" height="122"/></g>';
   if(!ps)return '';
   const c=palette[it.rarity],pieces=ps.split('|');
-  return '<g data-gear="'+k+'" class="'+(k==='enchant'?'aura':it.upgrade>0||it.rarity>=3?'shine':'')+'" style="color:'+c+'"><path d="'+pieces[0]+'" fill="'+(k==='enchant'?'#47c9ef88':'#27314d')+'"/><path d="'+pieces[1]+'" fill="url(#tier'+it.rarity+')" stroke-width="2"/><path d="'+pieces[1]+'" fill="none" stroke="#fff9c8" stroke-width="1.2"/></g>'
+  const markup='<path d="'+pieces[0]+'" fill="'+(k==='enchant'?'#47c9ef88':'#27314d')+'"/><path d="'+pieces[1]+'" fill="url(#tier'+it.rarity+')" stroke-width="2"/><path d="'+pieces[1]+'" fill="none" stroke="#fff9c8" stroke-width="1.2"/>';
+  return tag+' class="'+(k==='enchant'?'aura':it.upgrade>0||it.rarity>=3?'shine':'')+'" style="color:'+c+'">'+fallbackHand(k,markup,false)+'</g>';
  }).join('');
- let pet=gear.find(x=>x.slot==='pet');
- return '<div class="figure"><img class="base" alt="" src="body.webp"><svg viewBox="0 0 289 400" stroke="#111426" stroke-width="4" stroke-linejoin="bevel">'+paths+'</svg>'+(obj.shield&&obj.shield.rarity!==0?'<img class="buckler" src="shield.webp" alt="">':'')+(pet&&!portrait?'<img class="companion '+pet.kind+'" src="'+pet.kind+'.webp" alt="">':'')+'</div>'
+ const pet=gear.find(x=>x.slot==='pet');
+ const hair=obj.head?' style="clip-path:polygon('+helmetCss+')"':'';
+ return '<div class="figure" data-facing="right"><img class="base" alt="" src="body.webp"'+hair+'><svg viewBox="0 0 289 400" stroke="#111426" stroke-width="4" stroke-linejoin="bevel">'+paths+'</svg>'+(pet&&!portrait?'<img class="companion '+pet.kind+'" src="'+pet.kind+'.webp" alt="">':'')+'</div>';
 }
 
 // Integer transforms for hand-authored sprite cels. The original lit pixels
@@ -201,18 +218,28 @@ const heroCels={
   [12,-4,9,-12,5,-38,-12], [3,5,-3,5,-6,8,22], [0,0,0,0,0,0,0]
  ],
  weapon:[
-  [-7,6,-9,22,49,19,9], [-6,1,-9,31,60,10,11],
-  [8,-7,11,-36,-10,-15,12], [16,-8,19,-57,-40,-23,8],
-  [11,-4,9,-38,-23,-12,10], [2,5,-3,8,19,5,14], [0,0,0,0,0,0,0]
+  [-7,6,-9,2,-7,26,31], [-7,2,-10,8,-4,34,33],
+  [10,-7,13,-14,4,-46,-9], [17,-8,17,-19,4,-61,3],
+  [11,-3,9,-6,4,-37,-4], [2,4,-4,4,-5,7,17], [0,0,0,0,0,0,0]
  ],
  dagger:[
-  [-7,8,-8,12,-11,24,48], [-5,3,-8,13,-8,5,38],
-  [12,-7,15,-19,10,-51,-8], [15,-9,19,-20,9,-61,-1],
-  [9,-4,12,-12,6,-28,17], [2,5,-4,6,-7,13,22], [0,0,0,0,0,0,0]
+  [-7,8,-8,19,-10,12,18], [-5,3,-8,26,8,1,25],
+  [12,-7,15,-37,-35,-16,2], [15,-9,19,-47,-38,-22,9],
+  [9,-4,12,-25,-29,-11,15], [2,5,-4,9,-4,11,14], [0,0,0,0,0,0,0]
  ]
 };
+// Rear and front thigh/shin, torso lean, vertical bob, opposing forearms.
+const walkCels=[
+ [8,4,-5,4,3,0,-5,7],[-32,42,13,-2,6,-6,15,-14],
+ [-47,12,29,7,4,-1,20,-17],[-26,-5,13,30,2,2,-9,12],
+ [8,19,-18,6,3,-6,-17,17],[0,0,0,0,0,0,0,0]
+];
 const heroSlices={
- legs:'101,171 182,169 198,192 225,228 252,263 289,290 289,400 0,400 0,327 36,270 60,238 87,207',
+ hips:'103,167 182,166 201,189 220,224 206,240 179,247 155,244 129,246 104,244 73,235 91,204',
+ rearThigh:'101,175 148,182 159,221 124,244 111,261 86,290 53,277 49,261 60,248 73,224 91,199',
+ rearShin:'62,250 94,264 82,288 68,306 55,328 41,356 37,371 49,400 0,400 0,367 16,340 23,317 42,286',
+ frontThigh:'151,177 185,168 212,203 230,224 248,254 242,281 212,293 193,274 190,258 171,248 153,230',
+ frontShin:'199,252 240,251 247,276 247,313 255,357 281,368 289,381 289,400 193,400 203,385 205,359 199,331 193,306',
  core:'97,79 104,62 109,55 123,49 110,0 201,0 197,51 175,67 190,78 196,104 183,127 181,163 188,186 96,185 106,146 91,117 96,103 77,95',
  rear:'56,77 80,69 105,67 112,88 103,108 91,125 73,139 52,156 39,142 45,122 49,101',
  rearFore:'48,119 77,130 70,150 63,158 58,166 62,193 47,219 8,222 8,177 30,147',
@@ -227,12 +254,16 @@ function poseSvg(tag,attrs={},parent){
  if(parent)parent.append(node);
  return node;
 }
-function poseBoard(src,width,height){
+function poseBoard(src,width,height,skin){
  const root=poseSvg('svg',{viewBox:`0 0 ${width} ${height}`,'aria-hidden':'true',preserveAspectRatio:'none'});
  root.classList.add('poseSprite');
  root.style.cssText='position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;image-rendering:pixelated';
  const defs=poseSvg('defs',{},root),id='attack-cel-'+(++poseSerial);
- poseSvg('image',{id,href:src,width,height,preserveAspectRatio:'none'},defs);
+ if(skin){
+  const clip=poseSvg('clipPath',{id:id+'-skin'},defs);
+  poseSvg('polygon',{points:skin},clip);
+ }
+ poseSvg('image',{id,href:src,width,height,preserveAspectRatio:'none',...(skin?{'clip-path':'url(#'+id+'-skin)'}:{})},defs);
  function part(name,polygon,parent=root){
   const clip=poseSvg('clipPath',{id:id+'-'+name},defs);
   poseSvg('polygon',{points:polygon},clip);
@@ -243,39 +274,79 @@ function poseBoard(src,width,height){
  return {root,part};
 }
 function heroPose(source){
- const figure=source.querySelector('.figure'),base=figure?.querySelector('.base'),gear=figure?.querySelector(':scope > svg'),shield=figure?.querySelector('.buckler');
+ const figure=source.querySelector('.figure'),base=figure?.querySelector('.base'),gear=figure?.querySelector(':scope > svg');
  if(!base?.complete||!base.naturalWidth||!gear)return null;
- const board=poseBoard(base.getAttribute('src'),289,400);
+ const board=poseBoard(base.getAttribute('src'),289,400,gear.querySelector('[data-gear=head]')?helmetSkin:null);
+ const rearThigh=board.part('rear-thigh',heroSlices.rearThigh);
+ const rearShin=board.part('rear-shin',heroSlices.rearShin,rearThigh);
+ const frontThigh=board.part('front-thigh',heroSlices.frontThigh);
+ const frontShin=board.part('front-shin',heroSlices.frontShin,frontThigh);
+ const hips=board.part('hips',heroSlices.hips);
+ const waistGear=poseSvg('g',{},board.root),rearGreave=poseSvg('g',{},board.root),frontGreave=poseSvg('g',{},board.root);
  const rear=board.part('rear',heroSlices.rear),rearFore=board.part('rearFore',heroSlices.rearFore,rear);
- const legs=board.part('legs',heroSlices.legs);
  const core=board.part('core',heroSlices.core);
  const front=board.part('front',heroSlices.front),frontFore=board.part('frontFore',heroSlices.frontFore,front);
- const sword=poseSvg('g',{},board.root);
- const attach={legs,knees:legs,bootL:legs,bootR:legs,shoulderL:front,shoulderR:rear,weapon:sword,dagger:frontFore,shield:frontFore,enchant:sword};
- for(const layer of gear.children){
+ const sword=poseSvg('g',{'data-mount':'left-hand'},frontFore);
+ const dagger=poseSvg('g',{'data-mount':'right-hand'},rearFore);
+ const attach={bootL:frontShin,bootR:rearShin,shoulderL:front,shoulderR:rear,weapon:sword,dagger,shield:rearFore,enchant:frontFore};
+ // Full-canvas fitted raster pieces and existing combined SVG armour use the
+ // same clipping contract. Head/chest/belt stay on torso, never the sword.
+ const defs=board.root.querySelector('defs'),rigId=defs.querySelector('image').id;
+ const meshClip={rear:'0,193 150,193 150,400 0,400',front:'150,193 289,193 289,400 150,400',waist:'0,0 289,0 289,198 0,198'};
+ for(const [side,points] of Object.entries(meshClip)){
+  const clip=poseSvg('clipPath',{id:rigId+'-gear-'+side},defs);
+  poseSvg('polygon',{points},clip);
+ }
+ function fittedCopy(layer,container,partition){
   const copy=layer.cloneNode(true);
   copy.setAttribute('stroke','#111426');copy.setAttribute('stroke-width','4');copy.setAttribute('stroke-linejoin','bevel');
-  const mount=layer.dataset.gear==='enchant'&&layer.dataset.fitted==='common'?rearFore:attach[layer.dataset.gear]||core;
-  mount.append(copy);
+  if(partition)copy.setAttribute('clip-path','url(#'+rigId+'-gear-'+partition+')');
+  container.append(copy);
  }
- if(shield)poseSvg('image',{href:shield.getAttribute('src'),x:188,y:100,width:121,height:159},frontFore);
- const equipped=gear.querySelector('[data-gear=weapon]')?'weapon':gear.querySelector('[data-gear=dagger]')?'dagger':'fist';
- const frame=i=>{
-  const [x,y,torso,back,backElbow,arm,elbow]=heroCels[equipped][i];
-  const stance=`translate(${x} ${y}) rotate(${torso} 144 178)`;
+ for(const layer of gear.children){
+  const kind=layer.dataset.gear;
+  if(kind==='legs'){
+   fittedCopy(layer,waistGear,'waist');
+   fittedCopy(layer,rearGreave,'rear');
+   fittedCopy(layer,frontGreave,'front');
+  }else if(kind==='knees'){
+   fittedCopy(layer,rearShin,'rear');
+   fittedCopy(layer,frontShin,'front');
+  }else fittedCopy(layer,attach[kind]||core);
+ }
+ const equipped=sword.childElementCount?'weapon':dagger.childElementCount?'dagger':'fist';
+ function pose([x,y,torso,back,backElbow,arm,elbow],legs=[0,0,0,0],facing){
+  const stance=`translate(${x} ${y}) rotate(${torso} 144 177)`;
+  const pelvis=`translate(${Math.round(x*.6)} ${y})`;
   core.setAttribute('transform',stance);
-  legs.setAttribute('transform',`translate(${Math.round(x/3)} 0) skewX(${Math.round(torso/2)})`);
+  hips.setAttribute('transform',pelvis);
+  waistGear.setAttribute('transform',pelvis);
+  const rearMove=pelvis+` rotate(${legs[0]} 121 187)`;
+  rearThigh.setAttribute('transform',rearMove);rearGreave.setAttribute('transform',rearMove);
+  rearShin.setAttribute('transform',`rotate(${legs[1]} 76 268)`);
+  const frontMove=pelvis+` rotate(${legs[2]} 169 188)`;
+  frontThigh.setAttribute('transform',frontMove);frontGreave.setAttribute('transform',frontMove);
+  frontShin.setAttribute('transform',`rotate(${legs[3]} 224 271)`);
   rear.setAttribute('transform',stance+` rotate(${back} 87 91)`);
   rearFore.setAttribute('transform',`rotate(${backElbow} 53 136)`);
-  // Wrist leads the blade independently of elbow rotation; the hilt stays in the fist.
-  const bladeFacing=[-25,-29,44,85,95,23,0][i];
-  const wrist=bladeFacing-torso-back-backElbow;
-  const fitted=sword.querySelector('[data-fitted=common]');
-  sword.setAttribute('transform',stance+` rotate(${back} 87 91) rotate(${backElbow} 53 136) rotate(${wrist} 38 182) translate(0 ${i===6||fitted?0:29})`);
   front.setAttribute('transform',stance+` rotate(${arm} 195 96)`);
   frontFore.setAttribute('transform',`rotate(${elbow} 209 139)`);
- };
- return {root:board.root,container:figure,original:[base,gear,shield].filter(Boolean),frame};
+  // Nested under the left forearm: pivot in the left fist on every cel.
+  const wrist=(facing??(torso+arm+elbow))-(torso+arm+elbow);
+  sword.setAttribute('transform',`rotate(${wrist} 253 177)`);
+  const daggerWrist=facing==null?0:-Math.round((torso+back+backElbow)*.46);
+  dagger.setAttribute('transform',`rotate(${daggerWrist} 36 190)`);
+ }
+ function frame(i){
+  const heldBlade=equipped==='weapon'?[-26,-50,32,84,107,23,0][i]:undefined;
+  const bend=[3,2,-1,-5,-3,2,0][i];
+  pose(heroCels[equipped][i],[bend,0,-bend,0],heldBlade);
+ }
+ function walk(i){
+  const [r,rs,l,ls,lean,bob,back,arm]=walkCels[i];
+  pose([0,bob,lean,back,7,arm,12],[r,rs,l,ls],equipped==='weapon'?15:undefined);
+ }
+ return {root:board.root,container:figure,original:[base,gear],frame,walk};
 }
 function monsterPose(source){
  const base=source.querySelector(':scope > img');
@@ -303,23 +374,46 @@ function monsterPose(source){
   head.setAttribute('transform',bodyTransform+` translate(${Math.round(x/4)} ${Math.round(y/3)}) rotate(${Math.round(angle*.65)} 34 59)`);
  }};
 }
-function runAttackCels(source){
+function runAttackCels(source,aimed){
  const fighter=source.classList.contains('human');
  const pose=fighter?heroPose(source):monsterPose(source);
- if(!pose)return false;
- const {root,container,original,frame}=pose;
+ if(!pose)return 0;
+ const {root,container,original,frame,walk}=pose;
  const oldVisibility=original.map(el=>el.style.visibility);
+ const oldDepth=source.style.zIndex,oldFacing=container.dataset.facing;
+ const forward=aimed<0?'left':'right',back=forward==='left'?'right':'left';
  original.forEach(el=>el.style.visibility='hidden');
- const oldDepth=source.style.zIndex;
  source.style.zIndex='6';
- container.append(root);frame(0);
- celTiming.slice(1).forEach((at,i)=>setTimeout(()=>{if(root.isConnected)frame(i+1)},at));
+ container.append(root);
+ function face(direction){container.dataset.facing=direction;container.style.transform=direction==='left'?'scaleX(-1)':''}
+ function schedule(at,action){setTimeout(()=>{if(root.isConnected)action()},at)}
+ if(fighter){
+  face(forward);
+  const walkFrames=[0,65,129,193,252,310];
+  walk(0);walkFrames.slice(1).forEach((at,i)=>schedule(at,()=>walk(i+1)));
+  [332,405,477,515,562,615,674].forEach((at,i)=>schedule(at,()=>frame(i)));
+  schedule(705,()=>{face(back);walk(0)});
+  [766,827,888,949,1007].forEach((at,i)=>schedule(at,()=>walk(i+1)));
+  const advance=aimed*.54;
+  source.animate([
+   {transform:'translateX(0)',offset:0},
+   {transform:`translateX(${advance}px)`,offset:.31},
+   {transform:`translateX(${advance+aimed*.12}px)`,offset:.51},
+   {transform:`translateX(${advance+aimed*.12}px)`,offset:.7},
+   {transform:'translateX(0)',offset:1}
+  ],{duration:1007,easing:'linear'});
+ }else{
+  frame(0);
+  celTiming.slice(1).forEach((at,i)=>schedule(at,()=>frame(i+1)));
+  source.animate([{transform:'translateX(0)'},{transform:`translateX(${-aimed*.035}px)`,offset:.18},{transform:`translateX(${aimed*.19}px)`,offset:.47},{transform:'translateX(0)'}],{duration:550,easing:'ease-out'});
+ }
  setTimeout(()=>{
   root.remove();
   original.forEach((el,i)=>el.style.visibility=oldVisibility[i]);
   source.style.zIndex=oldDepth;
- },570);
- return true;
+  if(fighter)face(oldFacing||'right');
+ },fighter?1020:570);
+ return fighter?515:209;
 }
 
 let audioCtx;
@@ -339,26 +433,22 @@ function strike(last){
  const source=document.getElementById(last.actor),first=document.getElementById(last.targets[0]);
  if(!first||!source)return;
  const aimed=first.offsetLeft-source.offsetLeft;
- const dx=aimed*.67;
- if(!reduced){
-  const animated=runAttackCels(source);
-  if(animated)source.animate([{transform:'translateX(0)'},{transform:'translateX('+(-aimed*.035)+'px)',offset:.18},{transform:'translateX('+(aimed*.14)+'px)',offset:.37},{transform:'translateX('+(aimed*.19)+'px)',offset:.47},{transform:'translateX(0)'}],{duration:550,easing:'ease-out'});
-  else source.animate([{transform:'translateX(0)'},{transform:'translateX('+(-dx*.06)+'px)',offset:.14},{transform:'translateX('+dx+'px)',offset:.36},{transform:'translateX('+dx*.94+'px)',offset:.45},{transform:'translateX(0)'}],{duration:640,easing:'ease-in-out'});
-  chime(540,.17,.035,.024,135,'triangle')
- }
+ const impact=reduced?0:runAttackCels(source,aimed)||209;
+ if(!reduced)chime(540,.17,Math.max(0,impact/1000-.13),.024,135,'triangle');
  for(const h of last.hits){
   const target=document.getElementById(h.target); if(!target)continue;
-  const fx=document.createElement('div');fx.className='fx';fx.innerHTML='<strong>'+(h.damage?'−'+h.damage:'Блок')+'</strong>';
+  const fx=document.createElement('div');fx.className='fx';if(impact)fx.style.setProperty('--impact-delay',impact+'ms');fx.innerHTML='<strong>'+(h.damage?'−'+h.damage:'Блок')+'</strong>';
   if(!reduced){
    for(let i=0;i<10;i++){
     const bit=document.createElement('i');fx.append(bit);
     const a=i*Math.PI/5;
-    bit.animate([{opacity:0},{opacity:1,offset:.1},{opacity:0,transform:'translate('+Math.cos(a)*66+'px,'+(Math.sin(a)*62+10)+'px) rotate(130deg)'}],{duration:490,delay:210});
+    bit.animate([{opacity:0},{opacity:1,offset:.1},{opacity:0,transform:'translate('+Math.cos(a)*66+'px,'+(Math.sin(a)*62+10)+'px) rotate(130deg)'}],{duration:490,delay:impact});
    }
-   target.animate([{filter:'brightness(2.8)',translate:'0'},{filter:'brightness(1.2)',translate:(dx>0?12:-12)+'px'},{filter:'none',translate:'0'}],{duration:320,delay:209})
+   target.animate([{filter:'brightness(2.8)',translate:'0'},{filter:'brightness(1.2)',translate:(aimed>0?12:-12)+'px'},{filter:'none',translate:'0'}],{duration:320,delay:impact})
   }
-  target.append(fx);setTimeout(()=>fx.remove(),1750)
+  target.append(fx);setTimeout(()=>fx.remove(),1750+impact)
  }
- chime(170,.22,.2,.11,40,'triangle');chime(875,.09,.2,.024,80,'square');
- if(last.kind==='win')[392,494,587,784].forEach((f,i)=>chime(f,.52,.36+i*.105,.035))
+ chime(170,.22,impact/1000,.11,40,'triangle');chime(875,.09,impact/1000,.024,80,'square');
+ if(last.kind==='win')[392,494,587,784].forEach((f,i)=>chime(f,.52,impact/1000+.15+i*.105,.035))
+ return impact;
 }

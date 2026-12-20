@@ -141,8 +141,8 @@ function latestAttack(b){
  prior=stamp;
  // Animate a fresh turn, not historical turns on login, tab restore or catch-up.
  if(!stamp||previous===''||stamp<=previous||document.hidden||b.catchingUp||!b.active||b.duration-b.remaining>1350)return;
- strike(last);
- if(reduced)return;
+ const impact=strike(last);
+ if(reduced||impact==null)return;
  const source=$(last.actor);
  if(!source)return;
  for(const hit of last.hits){
@@ -153,8 +153,9 @@ function latestAttack(b){
   flash.setAttribute('aria-hidden','true');
   const dir=hit.target===last.actor?(source.classList.contains('human')?-1:1):Math.sign(target.offsetLeft-source.offsetLeft);
   flash.style.setProperty('--strike-dir',dir||1);
+  flash.style.setProperty('--impact-delay',impact+'ms');
   target.append(flash);
-  setTimeout(()=>flash.remove(),700);
+  setTimeout(()=>flash.remove(),impact+490);
  }
 }
 function tick(){
