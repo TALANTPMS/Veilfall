@@ -2,9 +2,39 @@
 (()=>{
  const en=()=>document.documentElement.lang==='en',L=(ru,e)=>en()?e:ru,num=n=>Number(n).toLocaleString(en()?'en':'ru');
  const memory='veilfall.promises',find=id=>S.chests.find(c=>c.id===id);
- let fresh=0,shown=null,broken=null,before=new Set();
- const art=open=>`<svg class="chestArt ${open?'open':''}" viewBox="0 0 64 56" aria-hidden="true">
-  <path class="lid" d="M8 24V16q0-8 8-8h32q8 0 8 8v8z"/><path class="body" d="M6 25h52v23q0 3-3 3H9q-3 0-3-3z"/><path class="iron" d="M14 8h5v43h-5zM45 8h5v43h-5z"/><path class="glow" d="M10 24h44l-7-17H17z"/><rect class="lock" x="27" y="20" width="10" height="13" rx="2"/></svg>`;
+ let shown=null,broken=null,seenHero=null,closedBefore=new Set(),openedBefore=new Set();
+ const art=(state='sealed')=>`<svg class="chestArt ${state}" viewBox="0 0 96 86" aria-hidden="true">
+  <ellipse cx="47" cy="72" rx="36" ry="7" fill="#11101a" opacity=".55"/>
+  <g class="chestOpenLid" stroke="#241827" stroke-width="2" stroke-linejoin="round">
+   <path d="M14 35 21 10 63 7 83 17 77 38Z" fill="#39263a"/>
+   <path d="M21 12 62 9 79 18 74 33 18 31Z" fill="#a97435"/>
+   <path d="M26 16 60 13 73 20 69 29 23 28Z" fill="#58313a"/>
+   <path d="M27 20 59 17 69 22M24 24l37-3" fill="none" stroke="#81513b"/>
+   <path d="M23 11 30 10 24 33 17 32Z M58 9 65 11 60 35 53 34Z" fill="#b48244"/>
+   <path d="m21 12 6-1m31 0 6 2" stroke="#edbb63" stroke-width="1.5"/>
+  </g>
+  <path d="M12 38 30 31 73 31 85 43 75 65 23 70 12 61Z" fill="#3a2434" stroke="#1e1726" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M13 39 31 33h41l11 10-13 10-49-2Z" fill="#bf8b45" stroke="#513037" stroke-width="2"/>
+  <path d="M20 40 34 36h36l8 7-10 6-44-1Z" fill="#211826"/>
+  <path d="m21 49 49 2 12-8-4 18-10 8-47-2Z" fill="#774333" stroke="#392638" stroke-width="2"/>
+  <path d="m70 52 12-8-4 17-10 8Z" fill="#513039"/>
+  <path d="M22 53 68 55M24 61l39 2" stroke="#a46539" stroke-width="1.4"/>
+  <path d="m72 55 8-6m-9 10 7-4" stroke="#8b573e" stroke-width="1.25"/>
+  <path d="m20 49 8 1 1 17-8-1Z M62 51l8-1-2 19-8-1Z" fill="#a87742" stroke="#392638" stroke-width="1.5"/>
+  <path d="m22 51 4 1m-3 12 4 1m37-11 4-1m-6 13 4-1" stroke="#eed078" stroke-width="1.6"/>
+  <g class="chestShutLid" stroke="#241827" stroke-width="2" stroke-linejoin="round">
+   <path d="M12 40v-9c1-9 7-15 16-16l41 1c7 1 13 6 15 13v14l-13 9-49-2Z" fill="#9e5d35"/>
+   <path d="M13 32c2-8 7-14 16-15l39 1 8 7-9 4-44-1Z" fill="#d98c4c"/>
+   <path d="m72 32 11-6 1 17-13 9Z" fill="#66383c"/>
+   <path d="M24 33 67 35m-45 4 43 2" fill="none" stroke="#704038" stroke-width="1.3"/>
+   <path d="m14 40 9 7 46 1 13-7v4l-11 7-49-2-8-5Z" fill="#d2a057"/>
+   <path d="M27 16 34 16 28 30 27 49 20 48 20 31Z M61 17l7 1-4 13-1 19h-8l1-20Z" fill="#b58145" stroke="#62382f" stroke-width="1.4"/>
+   <path d="m29 18 3 0m-7 13 1 13m37-25 3 1m-8 13-1 13" fill="none" stroke="#ebbc69" stroke-width="1.7"/>
+   <path d="m39 40 14 1-1 11-6 4-7-5Z" fill="#e5b658"/>
+   <path d="m44 46 4 0-1 5h-2Z" fill="#593538" stroke="none"/>
+  </g>
+  ${state==='loot'?`<g class="chestTreasure"><path d="m35 44 10-25 12 3 10 22-16 6Z" fill="#eea64a" opacity=".22"/><path d="m38 44 8-12 7 0 7 12-12 4Z" fill="#f8cb6e"/><path d="m46 32 3 15 6-8Z" fill="#fff1b8"/><path d="m24 32 2-4 2 4 4 2-4 2-2 4-2-4-4-2Z M66 24l2-4 2 4 4 2-4 2-2 4-2-4-4-2Z M47 12l2-4 2 4 4 2-4 2-2 4-2-4-4-2Z" fill="#ffe7a8" class="chestSparks"/></g>`:''}
+ </svg>`;
  // The browser keeps every promise. A different block for the same chest later would be visible here.
  function remember(){
   let kept={};try{kept=JSON.parse(localStorage.getItem(memory))||{}}catch{}
@@ -23,10 +53,11 @@
   if(!S.chain){put('chests',`<p class="chainOff">${L('Этот сервер бросает добычу сам: проверить её нельзя. Так работает только демо.','This server rolls loot itself, so it cannot be checked. Only the demo does this.')}</p>`);return}
   remember();
   const sealed=S.chests.filter(c=>!c.hash),opened=S.chests.filter(c=>c.hash),next=[...sealed].reverse().find(c=>c.height),last=opened[0],tip=S.chain.tip;
-  const ids=new Set(opened.map(c=>c.id)),newly=opened.some(c=>!before.has(c.id))&&before.size;before=ids;
-  if(newly){fresh=Date.now();if(sound)chime(520,.25,0,.05,880)}
+  const sameHero=seenHero===S.me.id;
+  const justOpened=sameHero?opened.filter(c=>!openedBefore.has(c.id)&&closedBefore.has(c.id)):[];
+  seenHero=S.me.id;closedBefore=new Set(sealed.map(c=>c.id));openedBefore=new Set(opened.map(c=>c.id));
   const left=next?Math.max(0,next.height+S.chain.depth-tip):0;
-  const cubes=next&&S.chain.online?Array.from({length:6},(_,i)=>next.height+S.chain.depth-5+i).map(h=>`<i class="${h<=tip?'mined':''} ${h===next.height?'key':''}" title="${num(h)}"><b>${h===next.height?art(false):''}</b><small>${String(h).slice(-3)}</small></i>`).join(''):'';
+  const cubes=next&&S.chain.online?Array.from({length:6},(_,i)=>next.height+S.chain.depth-5+i).map(h=>`<i class="${h<=tip?'mined':''} ${h===next.height?'key':''}" title="${num(h)}"><b>${h===next.height?art():''}</b><small>${String(h).slice(-3)}</small></i>`).join(''):'';
   let title, hint;
   if(!sealed.length){
    title=L('Выиграй бой, чтобы получить сундук','Win a fight to earn a chest');
@@ -42,11 +73,18 @@
   const reward=last?namedLoot(loot(last)):'';
   const recent=!reward&&S.items.filter(i=>i.proof?.hero===S.me.id).sort((a,b)=>b.proof.win-a.proof.win)[0];
   put('chests',`<div class="chestGuide"><b>${L('Сундуки Zcash','Zcash chests')}</b><span>${L('Победи → дождись блока Zcash Testnet → получи результат. Открытие бесплатное и автоматическое.','Win → wait for a Zcash Testnet block → see your result. Chests open free and automatically.')}</span></div>
-   <div class="chestNow">${art(false)}<div><b>${title}</b><span>${hint}${sealed.length>1?L(` В ожидании: ${sealed.length}.`,` Waiting: ${sealed.length}.`):''}</span></div></div>
+   <div class="chestNow">${art()}<div><b>${title}</b><span>${hint}${sealed.length>1?L(` В ожидании: ${sealed.length}.`,` Waiting: ${sealed.length}.`):''}</span></div></div>
    ${cubes?`<div class="chainLine">${cubes}</div>`:''}
-   <div class="chestLast ${Date.now()-fresh<2600?'flash':''}">${last?`${art(true)}<div><b>${L('Сундук открыт','Chest opened')}${reward?' · '+reward:''}</b><span>${reward?L('Предмет уже в инвентаре.','The item is already in your inventory.'):last.items.length?L('Предмета больше нет в инвентаре.','The item is no longer in your inventory.'):L('В этом сундуке новых предметов нет.','No new items in this chest.')}</span>${recent?`<span class="previousLoot"><br>${L('Предыдущая добыча:','Previous loot:')} ${namedLoot([recent])} · ${btn('tab:bag',L('Инвентарь','Inventory'),'link')}</span>`:''}</div>${btn('chest:'+last.id,L('Как проверить?','Verify result'),'link')}`:`<span>${L('Результат появится здесь после открытия.','The result will appear here when the chest opens.')}</span>`}</div>
+   <div class="chestLast ">${last?`${art(reward?'loot':'openEmpty')}<div><b>${L('Сундук открыт','Chest opened')}${reward?' · '+reward:''}</b><span>${reward?L('Предмет уже в инвентаре.','The item is already in your inventory.'):last.items.length?L('Предмета больше нет в инвентаре.','The item is no longer in your inventory.'):L('В этом сундуке новых предметов нет.','No new items in this chest.')}</span>${recent?`<span class="previousLoot"><br>${L('Предыдущая добыча:','Previous loot:')} ${namedLoot([recent])} · ${btn('tab:bag',L('Инвентарь','Inventory'),'link')}</span>`:''}</div>${btn('chest:'+last.id,L('Как проверить?','Verify result'),'link')}`:`<span>${L('Результат появится здесь после открытия.','The result will appear here when the chest opens.')}</span>`}</div>
    ${S.season?`<p class="season">${L('Сезон Build Weekend: ускоренный прогресс','Build Weekend season: faster progress')}</p>`:''}
    ${broken?`<p class="chainOff" role="alert">${L(`Сервер обещал сундуку блок ${num(broken.was)}, а назвал ${num(broken.now)}. Не доверяй этой добыче.`,`The server promised block ${num(broken.was)} and now names ${num(broken.now)}. Do not trust this loot.`)}</p>`:''}`)
+  if(justOpened.some(c=>c.id===last?.id)){
+   box.querySelector('.chestLast .chestArt')?.classList.add('opening');
+   if(typeof playSfx==='function'){
+    playSfx('chest', 90);
+    if(reward)playSfx('loot', 390);
+   }
+  }
  }
  const chances=p=>p.win===1?S.chain.firstChances:S.zones[p.zone-1].chances;
  function dialog(id){const c=find(id);if(!c)return;open(c.items.map(i=>S.items.find(x=>x.id===i)).find(Boolean),c)}

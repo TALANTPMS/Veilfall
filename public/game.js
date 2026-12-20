@@ -49,7 +49,7 @@ async function poll(){
 }
 async function act(action,fields={},message=''){
  if(busy)return;busy=true;rev++;
- try{const v=await request('action',{action,...fields});modal.close();update(v);if(message)toast(message);return true}
+ try{const v=await request('action',{action,...fields});modal.close();update(v);if(message)toast(message);if(['equip','unequip','upgrade','buy','sell','salvage'].includes(action))playSfx('confirm');return true}
  catch(e){fail(e);return false}
  finally{busy=false}
 }
@@ -309,10 +309,10 @@ document.addEventListener('click',async e=>{
  const [what,arg,m]=a.dataset.click.split(':'),id=Number(arg);
  switch(what){
  case 'close':modal.close();break;
- case 'tab':modal.close();slot='';openScreen(arg);break;
- case 'sound':sound=!sound;if(sound){soundOn();chime(620,.2,0)}paintHeader();break;
+ case 'tab':playSfx('menu');modal.close();slot='';openScreen(arg);break;
+ case 'sound':sound=!sound;if(sound){soundOn()?.then(()=>playSfx('menu'))}else stopSounds();paintHeader();break;
  case 'motion':reduced=!reduced;try{localStorage.motion=reduced?'off':'on'}catch{}document.body.classList.toggle('reduce',reduced);settings();break;
- case 'settings':settings();break;
+ case 'settings':playSfx('menu');settings();break;
  case 'feed':popup('Последняя добыча',S?.feed.length?S.feed.map(f=>`<div class="pair"><span>${f.name} · ${f.item}</span>${rarity(f)}</div>`).join(''):'На сервере пока нет находок.');break;
  case 'access':showAccess();break;
  case 'copy':copy(arg);break;
