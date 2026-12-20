@@ -304,6 +304,9 @@
 Последняя добыча|Latest loot
 На сервере пока нет находок.|Nothing has been found on this server yet.
 Личный ключ|Personal key
+Сохрани ключ входа|Save your sign-in key
+Браузер может забыть вход после очистки данных, в режиме инкогнито или на другом устройстве. Без ключа доступ к герою не восстановить.|Your browser can forget your sign-in if you clear its data, play in private mode, or switch devices. Without the key, you cannot recover your hero.
+После создания героя скопируй ключ входа и сохрани его отдельно.|After creating your hero, copy your sign-in key and save it somewhere safe.
 Ключ даёт полный доступ к герою. Никому его не передавай.|This key gives full access to your hero. Do not share it.
 Копировать|Copy
 Предмет в рюкзаке|The item is in your bag

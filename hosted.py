@@ -4,6 +4,7 @@ from http import HTTPStatus
 import json
 import logging
 import os
+import sqlite3
 import threading
 import time
 import zlib
@@ -146,6 +147,46 @@ class PostgresStore:
         self.cache = saved or (version, blob)
 
 
+# One-time hosted demo cleanup. Exact names and a registration cutoff exclude future players.
+QA_CLEANUP_NAMES = ('PartyQA968751A', 'PartyQA968751B', 'BalanceQA459965', 'Claude check')
+QA_CLEANUP_CUTOFF = 1797780627000
+
+
+def purge_demo_qa(game):
+    params = ','.join('?' for _ in QA_CLEANUP_NAMES)
+    with game._transaction(initializing=True):
+        candidates = game._all(f"""SELECT p.id,p.room,p.name,p.zats FROM players p
+            WHERE p.id<>? AND p.name COLLATE BINARY IN ({params})
+            AND (SELECT MIN(at) FROM events WHERE player=p.id)<=?""",
+            server.KEEPER_ID, *QA_CLEANUP_NAMES, QA_CLEANUP_CUTOFF)
+        if not candidates:
+            return 0
+        refs = {r['name'] for r in game._all("SELECT name FROM sqlite_master WHERE type='table'")}
+        removed = 0
+        for room in {p['room'] for p in candidates}:
+            rows = [p for p in candidates if p['room'] == room]
+            ids = tuple(p['id'] for p in rows)
+            marks = ','.join('?' for _ in ids)
+            # Never disrupt a mixed party or erase a payment/another hero's item history.
+            if (any(p['zats'] for p in rows)
+                    or game._one(f'SELECT 1 FROM players WHERE room=? AND id NOT IN ({marks})', room, *ids)
+                    or ('receipts' in refs and game._one(f'SELECT 1 FROM receipts WHERE pid IN ({marks})', *ids))
+                    or game._one(f"""SELECT 1 FROM proofs q JOIN items i ON i.id=q.item
+                        WHERE q.hero IN ({marks}) AND i.owner NOT IN ({marks})""", *ids, *ids)):
+                continue
+            game.db.execute(f'DELETE FROM lots WHERE seller IN ({marks})', ids)
+            game.db.execute(f'DELETE FROM items WHERE owner IN ({marks})', ids)
+            game.db.execute(f'DELETE FROM chests WHERE player IN ({marks})', ids)
+            game.db.execute(f'DELETE FROM events WHERE player IN ({marks})', ids)
+            if 'inbox' in refs:
+                game.db.execute(f'DELETE FROM inbox WHERE pid IN ({marks})', ids)
+            game.db.executemany('DELETE FROM feed WHERE name=?', ((p['name'],) for p in rows))
+            game.db.execute(f'DELETE FROM players WHERE id IN ({marks})', ids)
+            game.db.execute('DELETE FROM rooms WHERE id=?', (room,))
+            removed += len(ids)
+    return removed
+
+
 def request(store, endpoint, token, data, clock=time.time, *, address=None, beacon=None):
     with store.locked() as (blob, save):
         now = clock()
@@ -153,6 +194,12 @@ def request(store, endpoint, token, data, clock=time.time, *, address=None, beac
             raise server.GameError('Превышен лимит хранилища демо', 503)
         # Deserialize before migrating the season schema and stocking the shop.
         with closing(HostedGame(':memory:', clock=lambda: now, snapshot=blob, beacon=beacon)) as game:
+            removed = 0
+            if blob is not None and os.getenv('VERCEL_ENV') == 'preview':
+                try:
+                    removed = purge_demo_qa(game)
+                except sqlite3.IntegrityError:
+                    logging.warning('QA cleanup rolled back due to a dependent record')
             relay = payment_relay.configured()
             now_ms = round(now * 1000)
             if relay:
@@ -182,7 +229,9 @@ def request(store, endpoint, token, data, clock=time.time, *, address=None, beac
                 if pages * size > MAX_DB:
                     raise server.GameError('Демо заполнено, сохранение не изменено', 503)
                 save(game.db.serialize())
-            return status, encoded
+    if removed:
+        logging.warning('Removed %d demo QA accounts', removed)
+    return status, encoded
 
 
 def db_failure_hint(exc):

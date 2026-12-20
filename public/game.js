@@ -5,7 +5,9 @@ const screens={battle:'Бой',bag:'Инвентарь',market:'Рынок',cup:
 const skills={cleave:'Круговой удар',shield:'Щит',counter:'Контрудар'};
 const details={cleave:'100% урона первой цели и 70% остальным.',shield:'Поглощает до трети максимального здоровья. Остаток щита переносится между боями, заряд возвращается после возрождения.',counter:'После удара врага наносит в ответ 60% атаки, если герой выжил.'}
 let S,screen='battle',journal='all',rank='seconds',market='all',slot='',busy=false,polling=false,rev=0,deadline=0,prior='',toastTimer;
-let key=localStorage.getItem(sessionKey),sound=false,reduced=localStorage.motion?localStorage.motion==='off':matchMedia('(prefers-reduced-motion:reduce)').matches;
+const stored=name=>{try{return localStorage.getItem(name)}catch{return null}};
+const motion=stored('motion');
+let key=stored(sessionKey),sound=false,reduced=motion?motion==='off':matchMedia('(prefers-reduced-motion:reduce)').matches;
 document.body.classList.toggle('reduce',reduced);
 const fmt=n=>Number(n).toLocaleString(I18n.lang==='en'?'en-US':'ru-RU',{maximumFractionDigits:8});
 const money=n=>`${(n/1e8).toFixed(8).replace(/0+$/,'').replace(/\.$/,'')} tZEC`;
@@ -41,7 +43,7 @@ async function poll(){
  try{
   const data=await request('state');if(rev===r)update(data)
  }catch(e){
-  if(e.status===401){key=null;localStorage.removeItem(sessionKey);S=null;welcome();fail(e)}
+  if(e.status===401){key=null;try{localStorage.removeItem(sessionKey)}catch{}S=null;welcome();fail(e)}
   else {$('signal')._html=null;$('signal').innerHTML='<i class="red"></i>Нет связи';deadline=performance.now()+1200}
  }finally{polling=false}
 }
@@ -72,9 +74,13 @@ function paintHeader(){
   put('feed',`<div class="ticker" style="--speed:${Math.max(14,S.feed.length*5)}s">${events}${events}${events}</div>`)
  }
 }
+const keyWarning='Браузер может забыть вход после очистки данных, в режиме инкогнито или на другом устройстве. Без ключа доступ к герою не восстановить.';
+function showAccess(first=false){
+ popup(first?'Сохрани ключ входа':'Личный ключ',`<p>${keyWarning}</p><p>Ключ даёт полный доступ к герою. Никому его не передавай.</p><code id="secret">${key}</code>${btn('copy:secret','Копировать')}`)
+}
 function welcome(){
  paintHeader();put('main',`<section class="start"><div class="scene wood"><div class="cast"><div class="actor human" style="left:28%">${figure()}</div><div class="actor slug" style="left:72%"><img src="slug.webp" alt="Слизень"></div></div><div class="opening"><small>Зона 01</small><h1>Лесная опушка</h1></div></div>
- <div class="join"><div><h2>Создай героя</h2><p>Автобой продолжится, даже когда ты закроешь игру.</p></div>
+ <div class="join"><div><h2>Создай героя</h2><p>Автобой продолжится, даже когда ты закроешь игру.</p><p>После создания героя скопируй ключ входа и сохрани его отдельно.</p></div>
  <form id="login"><input required minlength="2" maxlength="18" name="nick" placeholder="Имя героя" aria-label="Имя героя" autocomplete="off"><button class="gold">Начать бой ${I('next')}</button></form></div></section>
  <div class="restore">Уже играл на другом устройстве? ${btn('restore','Войти по ключу','link')}</div>`)
 }
@@ -305,10 +311,10 @@ document.addEventListener('click',async e=>{
  case 'close':modal.close();break;
  case 'tab':modal.close();slot='';openScreen(arg);break;
  case 'sound':sound=!sound;if(sound){soundOn();chime(620,.2,0)}paintHeader();break;
- case 'motion':reduced=!reduced;localStorage.motion=reduced?'off':'on';document.body.classList.toggle('reduce',reduced);settings();break;
+ case 'motion':reduced=!reduced;try{localStorage.motion=reduced?'off':'on'}catch{}document.body.classList.toggle('reduce',reduced);settings();break;
  case 'settings':settings();break;
  case 'feed':popup('Последняя добыча',S?.feed.length?S.feed.map(f=>`<div class="pair"><span>${f.name} · ${f.item}</span>${rarity(f)}</div>`).join(''):'На сервере пока нет находок.');break;
- case 'access':popup('Личный ключ',`<p>Ключ даёт полный доступ к герою. Никому его не передавай.</p><code id="secret">${key}</code>${btn('copy:secret','Копировать')}`);break;
+ case 'access':showAccess();break;
  case 'copy':copy(arg);break;
  case 'restore':popup('Войти по ключу','<form id="recover"><input required name="key" type="password" placeholder="Личный ключ"><button>Войти</button></form>');break;
  case 'journal':journal=arg;draw();break;
@@ -350,7 +356,7 @@ document.addEventListener('submit',async e=>{
  busy=true;rev++;
  try{
   const data=kind==='login'?await request('login',{name:f.get('nick')}):{token:f.get('key').trim(),state:await request('state',null,f.get('key').trim())};
-  key=data.token;localStorage.setItem(sessionKey,key);modal.close();update(data.state)
+  key=data.token;try{localStorage.setItem(sessionKey,key)}catch{}modal.close();update(data.state);if(kind==='login')showAccess(true)
  }catch(err){fail(err)}finally{busy=false}
 });
 if(key){$('main').innerHTML='<p>Загрузка героя…</p>';poll()}else welcome();
