@@ -61,6 +61,45 @@ class EngineTests(unittest.TestCase):
                 "INSERT INTO items(owner,slot,variant,rarity) VALUES(1,?,?,?)",
                 (slot, variant, tier)).lastrowid
 
+    def test_equip_best_is_automatic_scoped_and_idempotent(self):
+        self.action("farm", active=False)
+        tie_old, tie_worn = self.give(0), self.give(0)
+        weaker_head = self.give(3)
+        better_head = self.give(3, 1)
+        shield = self.give(1, 1)
+        listed_sword = self.give(0, 7)
+        self.action("equip", item=tie_worn)
+        listing = self.action("sell", item=listed_sword, price=srv.COSTS[7])
+        listed = next(lot for lot in listing["market"] if lot["mine"])
+        other = self.game.login("Teammate")["token"]
+        other_id = self.state(other)["me"]["id"]
+        other_sword = self.game.db.execute(
+            "INSERT INTO items(owner,slot,variant,rarity) VALUES(?,'weapon',0,7)", (other_id,)).lastrowid
+
+        hp = self.state()["battle"]["heroes"][0]["hp"]
+        result = self.action("equipBest", item=other_sword)
+        self.assertEqual(result["equippedBestCount"], 2)
+        self.assertEqual({i["id"] for i in result["items"] if i["equipped"]},
+                         {tie_worn, better_head, shield})
+        self.assertTrue(all(not i["equipped"] for i in result["items"] if i["id"] in (tie_old, weaker_head, listed_sword)))
+        self.assertIn(listed, result["market"])
+        self.assertFalse(self.state(other)["items"][0]["equipped"])
+        self.assertEqual(result["battle"]["heroes"][0]["hp"], hp)
+        self.assertGreater(result["battle"]["heroes"][0]["maxHp"], hp)
+        self.assertEqual(result["battle"]["heroes"][0]["shield"], result["me"]["maxHp"] // 3)
+        self.assertEqual(self.action("equipBest")["equippedBestCount"], 0)
+        self.assertEqual(self.state()["items"], result["items"])
+
+    def test_equip_best_counts_stats_and_upgrades_not_just_rarity(self):
+        self.action("farm", active=False)
+        rare_dagger = self.give(2, 2)
+        uncommon_shield = self.give(1, 1)
+        self.action("equip", item=rare_dagger)
+        self.game.db.execute("UPDATE items SET upgrade=5 WHERE id=?", (uncommon_shield,))
+        result = self.action("equipBest")
+        self.assertEqual(result["equippedBestCount"], 1)
+        self.assertEqual([it["id"] for it in result["items"] if it["equipped"]], [uncommon_shield])
+
     def test_privacy_and_identity(self):
         with self.assertRaises(srv.GameError):
             self.game.login("охотник")

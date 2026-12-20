@@ -208,7 +208,7 @@ function itemRow(it,lot){
 }
 function bag(){
  const m=S.me,items=S.items.filter(i=>!i.equipped&&(!slot||slot===i.slot));
- put('main',`<div class="toolbar"><h1>Инвентарь</h1>${stat('power','Сила '+m.power)}</div>
+ put('main',`<div class="toolbar"><h1>Инвентарь</h1>${stat('power','Сила '+m.power)}${btn('equipBest','Надеть лучшее','gold',!S.items.some(i=>!i.equipped&&!i.listed))}</div>
  <div class="bagGrid"><div class="panel"><div class="cap">${heading(m.name,'head')}<strong>Ур. ${m.level}</strong></div>
  <div class="dress"><div class="doll">${figure(mine().gear)}</div>
  <div class="equipment">${Object.entries(slots).map(([key,v])=>{
@@ -338,6 +338,15 @@ document.addEventListener('click',async e=>{
  case 'wallet':wallet(id);break;
  case 'buy':await act('buy',{lot:id,price:Number(m)},'Предмет в рюкзаке');break;
  case 'cancel':await act('cancel',{lot:id},'Лот снят');break;
+ case 'equipBest':{
+  const result=await act('equipBest');
+  if(result){
+   const count=result.equippedBestCount;
+   toast(count?'Обновлено слотов: '+fmt(count):'Лучшие вещи уже надеты');
+   if(count)playSfx('confirm');
+  }
+  break
+ }
  case 'equip':case 'unequip':case 'upgrade':await act(what,{item:id},what==='equip'?'Надето':what==='upgrade'?'Улучшено':'Снято');break;
  case 'salvage':await act('salvage',{item:id},'Разобрано на монеты');break;
  case 'listItem':popup('Выбери вещь',S.items.filter(x=>x.sellable&&!x.listed&&!x.equipped).map(i=>itemRow(i).replace('item:','sell:')).join('')||'<p>В рюкзаке нет редких вещей для продажи. Надетый предмет сначала сними.</p>');break;
