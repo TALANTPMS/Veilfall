@@ -3,7 +3,7 @@
 const $=id=>document.getElementById(id),modal=$('modal'),sessionKey='veilfall1';
 const screens={battle:'Бой',bag:'Инвентарь',market:'Рынок',cup:'Рейтинг'};
 const skills={cleave:'Круговой удар',shield:'Щит',counter:'Контрудар'};
-const details={cleave:'100% урона первой цели и 70% остальным.',shield:'В начале боя поглощает до трети вашего максимального здоровья. Один заряд на бой.',counter:'После удара врага наносит в ответ 60% атаки, если герой выжил.'}
+const details={cleave:'100% урона первой цели и 70% остальным.',shield:'Поглощает до трети максимального здоровья. Остаток щита переносится между боями, заряд возвращается после возрождения.',counter:'После удара врага наносит в ответ 60% атаки, если герой выжил.'}
 let S,screen='battle',journal='all',rank='seconds',market='all',slot='',busy=false,polling=false,rev=0,deadline=0,prior='',toastTimer;
 let key=localStorage.getItem(sessionKey),sound=false,reduced=localStorage.motion?localStorage.motion==='off':matchMedia('(prefers-reduced-motion:reduce)').matches;
 document.body.classList.toggle('reduce',reduced);
