@@ -1,6 +1,6 @@
 """Offline tests; optionally exercise real Postgres on a throwaway database."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from io import BytesIO
 from pathlib import Path
 import json
@@ -82,6 +82,41 @@ class Behavior:
 class HostedTests(Behavior, unittest.TestCase):
     def setUp(self):
         self.store = SnapshotStore()
+
+    def test_testnet_relay_checks_auth_network_and_confirmed_output(self):
+        key = "a" * 64
+        address = "utest1" + "x" * 64
+        env = {"VERCEL_ENV": "preview", "VEILFALL_TESTNET_ADDRESS": address,
+               "VEILFALL_TESTNET_RELAY_TOKEN": key}
+        with patch.dict(os.environ, env):
+            seller = invoke(self.store, "login", "POST", {"name": "Test seller"})["body"]
+            buyer = invoke(self.store, "login", "POST", {"name": "Test buyer"})["body"]
+            self.assertFalse(buyer["state"]["wallet"]["online"])
+            with closing(HostedGame(":memory:")) as game:
+                game.db.deserialize(self.store.data)
+                item = game.db.execute("INSERT INTO items(owner,slot,variant,rarity) VALUES (?,?,?,?)",
+                                       (seller["state"]["me"]["id"], "decor", 13, 0)).lastrowid
+                self.store.data = game.db.serialize()
+            sale = invoke(self.store, "action", "POST", {"action": "sell", "item": item, "price": 1000},
+                          seller["token"])
+            self.assertEqual(sale["status"], 200, sale)
+            lot = sale["body"]["market"][0]["id"]
+            receipt = {"txid": "c"*64, "pool": "orchard", "index": 0, "amount": 1000,
+                       "memo": buyer["state"]["wallet"]["memo"], "lot": lot, "confirmations": 3}
+            payload = {"network": "testnet", "address": address, "receipts": [receipt]}
+            post = lambda payload, token: invoke(self.store, "wallet_sync", "POST", payload, token)
+            self.assertEqual(post(payload, buyer["token"])["status"], 404)
+            self.assertEqual(post({**payload, "network": "mainnet"}, key)["status"], 400)
+            self.assertEqual(post({**payload, "receipts": [{**receipt, "confirmations": 2}]}, key)["status"], 400)
+            self.assertEqual(post(payload, key)["status"], 200)
+            self.assertEqual(post(payload, key)["status"], 200)
+            bought = invoke(self.store, "state", "GET", token=buyer["token"])["body"]
+            sold = invoke(self.store, "state", "GET", token=seller["token"])["body"]
+            self.assertTrue(bought["wallet"]["online"])
+            self.assertEqual([x["id"] for x in bought["items"]], [item])
+            self.assertEqual((sold["me"]["zats"], bought["me"]["zats"], bought["me"]["spent"]), (1000, 0, 1000))
+            with patch.dict(os.environ, {"VERCEL_ENV": "production"}):
+                self.assertEqual(post(payload, key)["status"], 404)
 
     def test_ready_reports_storage_without_creating_player(self):
         with patch.object(self.store, 'ready', create=True) as probe:

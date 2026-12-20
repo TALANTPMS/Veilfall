@@ -109,7 +109,8 @@ class Zallet:
         if m:
             return tx.lower(), n['pool'], i, int(amount), m[1], int(m[2] or 0)
 
-    def apply(self, game, tx, pool, i, amount, memo, lot):
+    @staticmethod
+    def apply(game, tx, pool, i, amount, memo, lot):
         with game._transaction() as now:
             row = game._one("SELECT pid FROM inbox WHERE memo=?", memo)
             if not row:

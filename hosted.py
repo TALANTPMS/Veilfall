@@ -7,6 +7,7 @@ import os
 import time
 
 import server
+import payment_relay
 
 MAX_BODY = 8192
 MAX_DB = 8 * 1024 * 1024
@@ -97,7 +98,20 @@ def request(store, endpoint, token, data, clock=time.time):
                     raise server.GameError('Превышен лимит хранилища демо', 503)
                 game.db.deserialize(blob)
             before = game.db.total_changes
-            if endpoint == 'login':
+            relay = payment_relay.configured()
+            now_ms = round(now * 1000)
+            if relay:
+                payment_relay.prepare(game, relay, now_ms)
+            if endpoint == 'wallet_sync':
+                if not payment_relay.authorized(relay, token):
+                    raise server.GameError('Не найдено', 404)
+                try:
+                    notes = payment_relay.validated(data, relay.address)
+                except ValueError:
+                    raise server.GameError('Некорректный пакет Zcash Testnet', 400) from None
+                payment_relay.record(game, relay, now_ms, notes)
+                result = 200, {'accepted': True}
+            elif endpoint == 'login':
                 result = 200, game.login(data.get('name'))
             elif endpoint == 'state':
                 result = 200, game.state(token)
@@ -141,7 +155,7 @@ def db_failure_hint(exc):
 
 
 def create_app(endpoint, store=None):
-    methods = {'login': 'POST', 'state': 'GET', 'action': 'POST', 'ready': 'GET'}
+    methods = {'login': 'POST', 'state': 'GET', 'action': 'POST', 'ready': 'GET', 'wallet_sync': 'POST'}
     method = methods[endpoint]
     store = store if store is not None else PostgresStore()
 
@@ -160,6 +174,8 @@ def create_app(endpoint, store=None):
             token = bearer[7:] if bearer.startswith('Bearer ') else ''
             if endpoint in ('state', 'action') and (not token or len(token) > 100):
                 raise server.GameError('Войдите в игру', 401)
+            if endpoint == 'wallet_sync' and not payment_relay.authorized(payment_relay.configured(), token):
+                raise server.GameError('Не найдено', 404)
             data = {}
             if method == 'POST':
                 length = environ.get('CONTENT_LENGTH') or ''
