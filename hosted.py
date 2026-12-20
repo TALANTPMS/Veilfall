@@ -89,15 +89,13 @@ class PostgresStore:
             yield row[0], save
 
 
-def request(store, endpoint, token, data, clock=time.time):
+def request(store, endpoint, token, data, clock=time.time, *, address=None):
     with store.locked() as (blob, save):
         now = clock()
-        with closing(HostedGame(':memory:', clock=lambda: now)) as game:
-            if blob is not None:
-                if len(blob) > MAX_DB:
-                    raise server.GameError('Превышен лимит хранилища демо', 503)
-                game.db.deserialize(blob)
-            before = game.db.total_changes
+        if blob is not None and len(blob) > MAX_DB:
+            raise server.GameError('Превышен лимит хранилища демо', 503)
+        # Deserialize before migrating the season schema and stocking the shop.
+        with closing(HostedGame(':memory:', clock=lambda: now, snapshot=blob)) as game:
             relay = payment_relay.configured()
             now_ms = round(now * 1000)
             if relay:
@@ -112,7 +110,7 @@ def request(store, endpoint, token, data, clock=time.time):
                 payment_relay.record(game, relay, now_ms, notes)
                 result = 200, {'accepted': True}
             elif endpoint == 'login':
-                result = 200, game.login(data.get('name'))
+                result = 200, game.login(data.get('name'), address=address)
             elif endpoint == 'state':
                 result = 200, game.state(token)
             else:
@@ -121,7 +119,7 @@ def request(store, endpoint, token, data, clock=time.time):
             encoded = json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode()
             if len(encoded) > MAX_RESPONSE:
                 raise server.GameError('Превышен лимит ответа демо', 503)
-            if game.db.total_changes != before:
+            if game.db.total_changes:
                 pages = game.db.execute('PRAGMA page_count').fetchone()['page_count']
                 size = game.db.execute('PRAGMA page_size').fetchone()['page_size']
                 if pages * size > MAX_DB:
@@ -191,13 +189,15 @@ def create_app(endpoint, store=None):
                 store.ready()
                 status, body = 200, b'{"ready":true}'
             else:
-                status, body = request(store, endpoint, token, data)
+                address = server.client_address(environ.get('REMOTE_ADDR', ''), environ.get('HTTP_X_FORWARDED_FOR'))
+                status, body = request(store, endpoint, token, data, address=address)
         except server.GameError as exc:
             status, body = exc.status, json.dumps({'error': str(exc)}, ensure_ascii=False).encode()
         except Exception as exc:
             # Don't log DSNs, Authorization headers, or request bodies.
             logging.error('Veilfall preview failure: %s (%s)', type(exc).__name__, db_failure_hint(exc))
             status, body = 503, '{"error":"Демо временно недоступно"}'.encode()
+        body = server.response_body(body, environ.get('HTTP_ACCEPT_ENCODING', ''), headers)
         headers.append(('Content-Length', str(len(body))))
         start_response(f'{status} {HTTPStatus(status).phrase}', headers)
         return [body]

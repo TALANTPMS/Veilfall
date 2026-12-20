@@ -13,8 +13,8 @@ class ScriptedRolls:
         return next(self.seq)
 
 class TestGame(server.Game):
-    def login(self, name):
-        login = super().login(name)
+    def login(self, name, *, address=None):
+        login = super().login(name, address=address)
         with self._transaction():
             self.db.execute("UPDATE players SET zats=500000,coins=500,level=? WHERE id=?",
                             (len(server.ZONES), login['state']['me']['id']))
