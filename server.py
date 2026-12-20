@@ -19,8 +19,9 @@ from urllib.parse import unquote, urlsplit
 from zlib import crc32
 
 if __package__:
-    from . import wallet
+    from . import npc_effects, wallet
 else:
+    import npc_effects
     import wallet
 
 PUBLIC = Path(__file__).resolve().parent / "public"
@@ -294,7 +295,11 @@ def combat_step(battle, players, at):
     index = next(i for i, a in enumerate(actors) if a["id"] == battle["turn"])
     a = actors[index]
     impacts = []
-    if index < len(heroes):
+    wounds = npc_effects.tick_afflictions(a) if index < len(heroes) else []
+    if not a["hp"]:
+        targets = []
+        text = f"{a['name']} · " + " · ".join(wounds) + " · Герой пал"
+    elif index < len(heroes):
         p = players[index]
         targets = [e for e in enemies if e["hp"] > 0]
         if "cleave" not in p["skills"]:
@@ -316,20 +321,30 @@ def combat_step(battle, players, at):
         if len(hits) > 1:
             verb = "Круговой удар"
         text = f"{a['name']} · {verb} → " + ", ".join(hits)
+        if wounds:
+            text = f"{a['name']} · " + " · ".join(wounds) + " · " + text
     else:
         living = [i for i, h in enumerate(heroes) if h["hp"]]
         target_i = living[(battle["round"] + index - len(heroes) - 1) % len(living)]
         h, p = heroes[target_i], players[target_i]
         targets = [h]
         damage = max(1, roll_damage(battle, a["id"], a["attack"]) - p["armor"])
-        blocked = min(h["shield"], damage)
-        h["shield"] -= blocked
-        damage = min(h["hp"], damage - blocked)
-        h["hp"] -= damage
+        damage, blocked = npc_effects.take_hit(h, damage)
         impacts.append(dict(target=h["id"], damage=damage))
         text = f"{a['name']} → {h['name']} −{damage}"
         if blocked:
             text += f" · Щит поглотил {blocked}"
+        ability = npc_effects.enemy_ability(a)
+        if ability == "double" and h["hp"]:
+            extra_roll = roll_damage(battle, a["id"], max(1, a["attack"] * 3 // 5), "extra")
+            extra, absorbed = npc_effects.take_hit(h, max(1, extra_roll - p["armor"]))
+            impacts[0]["damage"] += extra
+            impacts[0]["strikes"] = 2
+            text += f" · Двойной удар −{extra}"
+            if absorbed:
+                text += f" · Щит поглотил {absorbed}"
+        elif ability in ("bleed", "burn") and npc_effects.add_affliction(h, ability, damage):
+            text += f" · {npc_effects.LABELS[ability]} (2 хода)"
         if not h["hp"]:
             text += " · Герой пал"
         elif "counter" in p["skills"]:
@@ -785,7 +800,7 @@ class Game:
         me["minDamage"], me["maxDamage"] = damage_range(me["attack"])
         battle["enemies"] = [
             dict({"armor": 0, "minDamage": enemy["attack"], "maxDamage": enemy["attack"]},
-                 **enemy, level=r["zone"])
+                 **enemy, level=r["zone"], ability=npc_effects.ability_name(enemy))
             for enemy in battle["enemies"]
         ]
         log = self._all("SELECT id,at,text,kind FROM events WHERE player=? ORDER BY id DESC LIMIT 100", pid)

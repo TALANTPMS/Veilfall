@@ -126,3 +126,5 @@ body{font-size:13px}.wrap{width:94%}.start{margin-top:17px}nav{gap:0}nav button{
 .gearSprite{display:block;flex:none;width:100%;height:100%;background:var(--gear-image) no-repeat var(--gear-x,0%) var(--gear-y,0%);background-size:400% 400%;image-rendering:pixelated}
 .itemIcon .gearSprite{width:100%;height:100%}.slotIcon .gearSprite{width:24px;height:24px}
 @media(max-width:460px){.slotIcon .gearSprite{width:17px;height:17px}}
+
+.foeLevel.wounded{color:#ffaea3;text-align:left;font-weight:700}
