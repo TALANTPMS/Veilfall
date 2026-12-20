@@ -34,6 +34,10 @@ def inspect(browser):
         page.fill('#login input',name)
         page.click('#login button')
         page.wait_for_selector('#hud')
+        expect(page.locator('dialog')).to_be_visible()
+        expect(page.locator('dialog #secret')).to_be_visible()
+        press(page,'close')
+        expect(page.locator('dialog')).not_to_be_visible()
         layout(page)
     def snap(page,name):
         if os.getenv('SNAPS'):
