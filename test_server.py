@@ -162,12 +162,12 @@ class EngineTests(unittest.TestCase):
             with self.game._transaction() as now:
                 p = self.game._auth(self.token)
                 self.game._drop(p, zone, now)
-        sample(1, 0.0048, 0.999)
+        sample(1, 0.0038, 0.999)
         self.assertFalse(self.state()["items"])
-        sample(1, 0.004, 0.999)
+        sample(1, 0.003, 0.999)
         item = self.state()["items"][0]
         self.assertEqual((item["kind"], item["rarity"]), ("decor", 1))
-        sample(1, 0.003999, 0)
+        sample(1, 0.002999, 0)
         self.assertEqual(0, self.state()["items"][0]["rarity"])
         sample(3, 0.007, 0.995)
         sample(3, 0.007, 0.999)
