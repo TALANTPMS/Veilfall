@@ -177,6 +177,8 @@
 Зона|Zone
 ЗОНА|ZONE
 Создай героя|Create a hero
+Добычу в каждом сундуке решает будущий блок Zcash Testnet, а не наш сервер. Проверить может любой.|A future Zcash testnet block decides the loot in every chest, not our server. Anyone can check it.
+Победи, дождись блока Zcash, открой сундук, проверь результат|Win a fight, wait for a Zcash block, open the chest, check the result
 Автобой продолжится, даже когда ты закроешь игру.|The hunt goes on even after you close the game.
 Имя героя|Hero name
 Начать бой|Start the hunt
@@ -242,7 +244,7 @@
 В инвентарь|To inventory
 Имена сторон скрыты в окне сделки. Монеты за бои тратятся только на улучшения.|Trades do not show names. Battle coins only pay for upgrades.
 Демо без сети. Баланс условный.|Demo without the network. The balance is pretend.
-Сервер запущен без кошелька.|The test wallet is not connected.
+Эта копия игры не принимает платежи.|This copy of the game does not take payments.
 Кошелёк подключён.|Wallet connected.
 Нет связи с кошельком.|The wallet is not responding.
 Лот уже снят|This listing is already gone
@@ -261,7 +263,12 @@
 Открыть кошелёк|Open wallet
 Адрес получателя|Recipient address
 Копировать ссылку|Copy link
-Для новых пополнений нужен синхронизированный тестовый кошелёк у владельца сервера. Настройка описана в README.|New payments need a synced test wallet on the server. The README explains the setup.
+Как проходит покупка|How a purchase works
+Как проходит оплата|How payment works
+Игрок платит защищённым переводом с номером лота в memo. Сервер видит платёж ключом просмотра и выдаёт предмет. Потратить деньги этим ключом нельзя.|The player sends a shielded payment with the listing number in the memo. The server sees it with a viewing key and delivers the item. That key cannot spend the money.
+Открыть настоящую покупку|Open a real purchase
+Так она выглядит для всех: комиссия и два защищённых действия. Не видно, кто заплатил, сколько и за что.|This is all anyone can see: a fee and two shielded actions. Not who paid, how much or for what.
+Чтобы принимать платежи, владелец сервера подключает тестовый кошелёк. Шаги описаны в README.|To take payments, the server owner connects a test wallet. The README has the steps.
 Ждём платёж|Waiting for the payment
 Платёж виден в сети|The payment is on the network
 подтверждений|confirmations

@@ -1,18 +1,18 @@
 # Veilfall
 
-**A browser RPG where a Zcash block decides the loot in every chest.** Win a fight and the game names a testnet block that does not exist yet. When it is mined, its hash decides your loot. Anyone can check it, with no wallet and no trust in our server. Rare items can be bought with a shielded testnet payment that does not show the buyer, the amount or the item on the chain.
+**A browser RPG where a Zcash block decides the loot in every chest.** Win a fight and the game names a testnet block that does not exist yet. When it is mined, its hash decides your loot. Anyone can check the result in the browser, without a wallet. Rare items can be bought with a shielded testnet payment that does not show the buyer, the amount or the item on the chain.
 
 ### [▶ Play now](https://veilfall-production.up.railway.app/)
 
 No install, no wallet, no account. English and Russian.
 
-![A hero in the forest. Under the arena, a sealed chest waits for a testnet block](docs/battle.webp)
+![A hero in the forest. Under the arena, a chest is ready: its testnet block has been confirmed](docs/battle.webp)
 
 ## For judges: three minutes
 
 1. **Play.** [Open the game](https://veilfall-production.up.railway.app/), type a name and watch. Win a fight, wait for its Testnet block to be confirmed, then click **Open chest** (or **Open all ready chests** if several have accumulated). The first chest always holds an item. Block timing varies.
 2. **Check your chest.** After opening, press **Verify result**. Your browser asks a public explorer for the block hash, repeats the calculation and shows every step. Change one digit of the hash and the check fails.
-3. **See a real purchase.** [This testnet transaction](https://testnet.cipherscan.app/tx/7872893ab9e272ea95d1a629b61a343b3d804e35f3226f018fe556350f7566c8) bought an item in the game. The explorer shows a fee and two Ironwood actions. It does not show who paid, how much or for what.
+3. **See a real purchase.** [This testnet transaction](https://testnet.cipherscan.app/tx/7872893ab9e272ea95d1a629b61a343b3d804e35f3226f018fe556350f7566c8) bought an item in the game. The explorer shows a fee and two Ironwood actions. It does not show who paid, how much or for what. The public copy does not take payments: we made this purchase on our own server with a test wallet connected, and [the steps are here](deploy/TESTNET.md).
 
 You can also run it yourself with one command and no packages: `python server.py`, then open <http://127.0.0.1:8080>.
 
@@ -65,7 +65,7 @@ The season runs faster than normal so that a short visit shows progress. The gam
 | The game server | Buyer, seller, item and amount | Everything |
 | The explorer | The game server's address, and yours when you check a chest | The block you ask about |
 
-**What you trust us with.** The server keeps the items and the game balance. It cannot know a block hash in advance, and your browser remembers every promised block, so a changed promise is visible. Like any game server, it could still refuse to record a victory.
+**What you trust us with.** The server keeps the items and the game balance. It names the block before that block is mined, and your browser remembers every promise it has seen, so a later change is visible. For victories while the page is closed you rely on the server to name the block in time. The check recalculates every victory in a chest, so a withheld item is visible too. Like any game server, it could still refuse to record a victory.
 
 ## 4. Installation
 
@@ -88,7 +88,7 @@ python demo.py --showcase         # http://127.0.0.1:8081, all zones and a prete
 - The game needs outgoing access to `api.testnet.cipherscan.app`. Without it, fights go on and chests stay sealed until the network returns.
 - Progress is stored in `game.sqlite3`. Use `--db PATH` for another file.
 - To play from a phone in the same network, add `--host 0.0.0.0`.
-- Real testnet payments need a receiving wallet. [`deploy/TESTNET.md`](deploy/TESTNET.md) has the steps. Without one the shop says that the wallet is not connected.
+- Real testnet payments need a receiving wallet. [`deploy/TESTNET.md`](deploy/TESTNET.md) has the steps. Without one the shop explains how a purchase works and links to a real one. The public copy runs this way.
 - The public copy runs the standalone Python server on Railway. [`deploy/railway.Dockerfile`](deploy/railway.Dockerfile) builds the server with its database on `/data`. Saves from the old host were not migrated.
 
 `--showcase` is for looking at late zones and the market. Its loot is scripted and carries no proof, and the game labels it as a test.
@@ -96,7 +96,7 @@ python demo.py --showcase         # http://127.0.0.1:8081, all zones and a prete
 ## 6. Testing
 
 ```bash
-python -m unittest                # 73 tests, 3 are skipped without PostgreSQL
+python -m unittest                # 86 tests, 3 are skipped without PostgreSQL
 python check_vectors.py           # 224 shared vectors passed in Python and JavaScript
 ```
 
@@ -104,7 +104,7 @@ Both finish in under a minute and need no network or coins. CI runs them on ever
 
 Failure cases covered by tests include:
 
-- **Chests:** the block is not mined or not confirmed yet, the network is gone, the server restarts, the hero is absent, a confirmed chest waits for the player, claiming twice does not duplicate an award, and changed data is noticed.
+- **Chests:** the block is not mined or not confirmed yet, the network is gone, the server restarts, the hero is absent, a confirmed chest waits for the player, claiming twice does not duplicate an award, and changed data is noticed. The browser check is tried with honest chests, salvaged items, withheld items and items the block did not make.
 - **Payments:** wrong amount, a listing that is already sold or expired, the same payment read again, a payment to another address, an unsynced wallet, the wrong network.
 - **Server:** two buyers at once, two hosted instances with one game, too many new heroes, old saves, malformed requests.
 
@@ -120,11 +120,14 @@ Both wallets in the purchase were ours, and the item was placed in the shop for 
 ## 7. Project Limitations
 
 - Incomplete features:
+  - The public copy has no wallet connected, so shielded purchases work only on a server you set up yourself.
   - A seller is credited inside the game. There are no withdrawals to a wallet yet.
   - A listing is not reserved while you pay. If it is sold first, your payment stays on your game balance.
   - Ownership lives in the game database, not on the chain. Zcash has no native game assets.
 - Known issues:
   - The chest check asks one explorer. The hash can be compared by height in any other testnet explorer or node.
+  - If the explorer falls behind the network, a promise can name a block that somebody has already seen. The server stops naming blocks after 90 seconds without an answer.
+  - A reorganization deeper than one block can replace the hash of an opened chest. The check then shows a difference.
   - A testnet miner could in theory discard a block to avoid an unwanted result.
   - A listing disappears when it is paid, so the time of a sale can be compared with transactions on the chain.
   - The public copy uses free hosting plans with monthly limits. If it is down, `python server.py` runs the same game.

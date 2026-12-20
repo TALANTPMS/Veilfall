@@ -7,7 +7,8 @@
 .chainOff{grid-column:1/-1;margin:0;color:#ffd1a8}
 .hashField{display:block;margin:14px 0 6px;font-size:14px}.hashField input{width:100%;margin-top:6px;font:14px/1.4 ui-monospace,Consolas,monospace}
 .ruler{height:14px;background:#ffffff1f;position:relative;margin:6px 0 10px}.ruler i{position:absolute;inset:0 auto 0 0;background:#3f8d6b;min-width:2px}.ruler u{position:absolute;top:-4px;bottom:-4px;width:3px;margin-left:-1px;background:var(--gold)}
-#verdict .good,#verdict .bad{font-weight:700;padding:12px;border:1px solid}#verdict .good{color:var(--green)}#verdict .bad{color:#ff9a92}
+#verdict .good,#verdict .bad,#verdict .gone{font-weight:700;padding:12px;border:1px solid}#verdict .good{color:var(--green)}#verdict .bad{color:#ff9a92}#verdict .gone{color:#ffd48a}
+@media(min-width:851px){#chests:not(:has(.chainLine)){grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 @media(max-width:850px){#chests{grid-template-columns:minmax(0,1fr)}}@media(max-width:430px){.chestLast{flex-wrap:wrap}.chestLast button{margin-left:0;width:100%}}
 .season{grid-column:1/-1;margin:0;font-size:13px;color:#b9bec9}
 #lang{min-width:44px;min-height:40px;font-weight:700}
