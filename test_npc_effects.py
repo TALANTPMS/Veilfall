@@ -63,7 +63,7 @@ class MonsterAbilities(unittest.TestCase):
         self.assertEqual(dying["afflictions"], {})
 
     def test_saved_encounter_keeps_cadence_and_wounds_exact(self):
-        players = [hero()]
+        players = [hero(hp=600)]
         battle = new_battle(players, 10, number=2)
         for step in range(6):
             combat_step(battle, players, step)

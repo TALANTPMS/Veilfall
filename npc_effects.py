@@ -4,7 +4,7 @@
 ABILITIES = {
     "bandit": ("bleed", 2),
     "dragon": ("burn", 3),
-    "veilwyrm": ("burn", 3),
+    "veilwyrm": ("burn", 4),
     "wolf": ("double", 3),
     "frostwolf": ("double", 3),
 }
