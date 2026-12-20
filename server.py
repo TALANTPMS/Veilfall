@@ -267,8 +267,9 @@ def next_xp(level):
     return 5 * level * level if level < 6 else 30 * level * level - 900
 
 
-def battle_health(battle):
-    return {hero["id"]: hero["hp"] for hero in battle.get("heroes", ())}
+def battle_vitals(battle):
+    return {hero["id"]: (hero["hp"], hero.get("shield", 0), hero.get("wardUsed", True))
+            for hero in battle.get("heroes", ())}
 
 
 def damage_range(attack):
@@ -291,12 +292,20 @@ def new_battle(players, zone, number=1, carry=None, revive_fallen=False):
     carry = carry or {}
     for p in players:
         ident, cap = f"p{p['id']}", p["maxHp"]
-        hp = min(cap, carry.get(ident, cap))
-        if hp == 0 and revive_fallen:
-            hp = cap
-        shield = cap // 3 if hp > 0 and "shield" in p["skills"] else 0
+        previous = carry.get(ident)
+        hp, shield, ward_used = previous if previous is not None else (cap, 0, False)
+        hp = min(cap, hp)
+        revived = hp == 0 and revive_fallen
+        if revived:
+            hp, ward_used = cap, False
+        if hp <= 0 or "shield" not in p["skills"]:
+            shield = 0
+        elif previous is None or revived:
+            shield, ward_used = cap // 3, True
+        else:
+            shield = min(shield, cap // 3)
         heroes.append(dict(id=ident, name=p["name"], hp=hp, maxHp=cap,
-                           shield=shield, wardUsed=bool(shield)))
+                           shield=shield, wardUsed=ward_used))
     types = ZONES[zone-1][1]
     count = 1 if (zone == 1 or zone in BOSS_ZONES) else min(3, len(types) + len(players) - 1)
     if zone == 2 and len(players) == 1 and number % 2:
@@ -563,7 +572,7 @@ class Game:
 
     def _restart(self, r, now, text, carry=None):
         players = self._players(r["id"])
-        carry = battle_health(r["battle"]) if carry is None else carry
+        carry = battle_vitals(r["battle"]) if carry is None else carry
         r.update(battle=new_battle(players, r["zone"], carry=carry),
                  updated=max(now, r["updated"]), partial=0)
         for p in players:
@@ -695,12 +704,12 @@ class Game:
                 b["reviveTurns"] -= 1
                 if b["reviveTurns"] == 0:
                     b = new_battle(players, r["zone"], b["number"] + bool(b["outcome"]),
-                                   battle_health(b), revive_fallen=True)
+                                   battle_vitals(b), revive_fallen=True)
                 continue
             if b["outcome"]:
                 # Only a fallen hero revives. Survivors retain their actual HP.
                 b = new_battle(players, r["zone"], b["number"] + 1,
-                               battle_health(b), revive_fallen=True)
+                               battle_vitals(b), revive_fallen=True)
                 continue
             kind = combat_step(b, players, at)
             for p in players:
@@ -867,7 +876,7 @@ class Game:
             require(not r["code"], "Сначала выйдите из своей группы")
             require(len(self._players(destination["id"])) < 3, "В группе уже три героя", 409)
             require(p["level"] >= destination["zone"], "Сначала откройте зону этой группы")
-            carry = {**battle_health(r["battle"]), **battle_health(destination["battle"])}
+            carry = {**battle_vitals(r["battle"]), **battle_vitals(destination["battle"])}
             self._stamp(self._room(r["id"]), now)
             self._stamp(destination, now)
             self.db.execute("UPDATE players SET room=? WHERE id=?", (destination["id"], pid))
@@ -876,7 +885,7 @@ class Game:
             return destination
         require(r["code"], "Вы уже играете соло")
         self._stamp(r, now)
-        carry = battle_health(r["battle"])
+        carry = battle_vitals(r["battle"])
         solo_id = self._new_room(now, pid, r["zone"], False)
         self.db.execute("UPDATE players SET room=? WHERE id=?", (solo_id, pid))
         others = self._players(r["id"])
