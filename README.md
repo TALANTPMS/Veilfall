@@ -96,7 +96,7 @@ python demo.py --showcase         # http://127.0.0.1:8081, all zones and a prete
 ## 6. Testing
 
 ```bash
-python -m unittest                # 86 tests, 3 are skipped without PostgreSQL
+python -m unittest                # 88 tests, 3 are skipped without PostgreSQL
 python check_vectors.py           # 224 shared vectors passed in Python and JavaScript
 ```
 

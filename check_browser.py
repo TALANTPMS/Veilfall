@@ -102,7 +102,7 @@ def inspect(browser):
     expect(a.locator('body')).to_have_class('reduce')
     press(a,'tab:market')
     press(a,'wallet')
-    expect(a.locator('dialog')).to_contain_text('без кошелька')
+    expect(a.locator('dialog')).to_contain_text('не принимает платежи')
     a.close()
     http.shutdown()
     http.server_close()
