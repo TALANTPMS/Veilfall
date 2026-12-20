@@ -2,7 +2,7 @@
 
 **A browser RPG where a Zcash block opens every chest.** Win a fight and the game names a testnet block that does not exist yet. When it is mined, its hash decides your loot. Anyone can check it, with no wallet and no trust in our server. Rare items can be bought with a shielded testnet payment that does not show the buyer, the amount or the item on the chain.
 
-### [▶ Play now](https://veilfall-git-vercel-preview-talants-projects-1f586adf.vercel.app/)
+### [▶ Play now](https://veilfall-production.up.railway.app/)
 
 No install, no wallet, no account. English and Russian.
 
@@ -10,7 +10,7 @@ No install, no wallet, no account. English and Russian.
 
 ## For judges: three minutes
 
-1. **Play.** [Open the game](https://veilfall-git-vercel-preview-talants-projects-1f586adf.vercel.app/), type a name and watch. The first chest always holds an item and usually opens within two minutes. Testnet blocks set the pace, so it can take four.
+1. **Play.** [Open the game](https://veilfall-production.up.railway.app/), type a name and watch. The first chest always holds an item and usually opens within two minutes. Testnet blocks set the pace, so it can take four.
 2. **Check your chest.** Press **Check this chest**. Your browser asks a public explorer for the block hash, repeats the calculation and shows every step. Change one digit of the hash and the check fails.
 3. **See a real purchase.** [This testnet transaction](https://testnet.cipherscan.app/tx/7872893ab9e272ea95d1a629b61a343b3d804e35f3226f018fe556350f7566c8) bought an item in the game. The explorer shows a fee and two Ironwood actions. It does not show who paid, how much or for what.
 
@@ -22,7 +22,7 @@ You can also run it yourself with one command and no packages: `python server.py
 - Name: Artur Artyomov ([Ravexi1](https://github.com/Ravexi1)). Role: season balance, shop, privacy, limits, CI
 - Name: Saveliy ([TALANTPMS](https://github.com/TALANTPMS)). Role: game design, combat, art, interface, hosting
 
-The game was written during Build Weekend, on 20 December 2026. The Manrope and Oswald fonts are reused under the [Open Font License](public/). The team used AI assistants, including Claude Code, for code, tests and text.
+The game was written during Build Weekend, on 20 December 2026. The Manrope and Oswald fonts are reused under the [Open Font License](public/). The team used AI assistants, including Claude Code, for code, tests and text. We used generative AI for some item icons and equipment sprites. The team selected, adapted and integrated those assets into the game.
 
 ## 2. Project Description
 
@@ -89,7 +89,7 @@ python demo.py --showcase         # http://127.0.0.1:8081, all zones and a prete
 - Progress is stored in `game.sqlite3`. Use `--db PATH` for another file.
 - To play from a phone in the same network, add `--host 0.0.0.0`.
 - Real testnet payments need a receiving wallet. [`deploy/TESTNET.md`](deploy/TESTNET.md) has the steps. Without one the shop says that the wallet is not connected.
-- The public copy runs on Vercel functions with one shared snapshot in Postgres: [`hosted.py`](hosted.py), [`deploy/VERCEL.md`](deploy/VERCEL.md). [`deploy/railway.Dockerfile`](deploy/railway.Dockerfile) builds an ordinary server with its database on `/data`.
+- The public copy runs the standalone Python server on Railway. [`deploy/railway.Dockerfile`](deploy/railway.Dockerfile) builds the server with its database on `/data`. Saves from the old host were not migrated.
 
 `--showcase` is for looking at late zones and the market. Its loot is scripted and carries no proof, and the game labels it as a test.
 
