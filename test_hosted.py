@@ -186,6 +186,29 @@ class HostedTests(Behavior, unittest.TestCase):
             request(self.store, 'action', token, action, clock=lambda: now[0], beacon=beacon)
         self.assertEqual(retry.exception.status, 409)
 
+    def test_bulk_chest_results_persist_through_new_hosted_instances(self):
+        beacon, now = FakeBeacon(), [1000.0]
+
+        def call(endpoint, token='', data=None):
+            status, body = request(self.store, endpoint, token, data or {}, clock=lambda: now[0], beacon=beacon)
+            self.assertEqual(status, 200)
+            return json.loads(body)
+        token = call('login', data={'name': 'BulkHero'})['token']
+        now[0] += 60
+        first = call('state', token)['chests'][0]
+        beacon.tip = 101
+        now[0] += 60
+        second = call('state', token)['chests'][1]
+        beacon.tip = 105
+        now[0] += 60
+        waiting = call('state', token)['chests'][2]
+        result = call('action', token, {'action':'openReadyChests'})
+        self.assertEqual([c['id'] for c in result['openedChests']], [first['id'], second['id']])
+        self.assertTrue(any(c['id'] == waiting['id'] and not c['hash'] for c in result['chests']))
+        self.assertEqual(result['me']['opened'], second['last'])
+        retry = call('action', token, {'action':'openReadyChests'})
+        self.assertEqual((retry['openedChests'], retry['items']), ([], result['items']))
+
     def test_network_is_used_only_on_vercel_and_not_on_every_request(self):
         looks = []
         with patch.object(hosted, '_beacon', None), patch.object(hosted, '_looked', 0), \

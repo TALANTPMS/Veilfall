@@ -213,6 +213,75 @@ class Chests(unittest.TestCase):
         self.assertIn(claimed["openedChest"]["items"][0], [it["id"] for it in claimed["items"]])
         self.assertTrue(all(c["id"] != pending[0]["id"] for c in claimed["chests"]))
 
+    def test_bulk_claims_two_ready_rows_once_but_waits_for_the_rest(self):
+        first = self.play(60)["chests"][0]
+        self.beacon.tip = 101
+        second = self.play(60)["chests"][1]
+        self.beacon.tip = 105
+        state = self.play(60)
+        pending = state["chests"][2]
+        self.assertFalse(pending["ready"])
+        self.assertEqual(state["items"], [])
+        other = self.game.login("OtherBulk")["token"]
+        other_pid = self.game.state(other)["me"]["id"]
+        self.game.db.execute("INSERT INTO chests(player,first,last,zone,height) VALUES(?,?,?,?,?)",
+                             (other_pid, 1, 1, 1, 100))
+
+        request = {"action": "openReadyChests"}
+        opened = self.game.action(self.token, request)
+        self.assertEqual([c["id"] for c in opened["openedChests"]], [first["id"], second["id"]])
+        self.assertEqual(opened["me"]["opened"], second["last"])
+        self.assertEqual(set(i["id"] for i in opened["items"]),
+                         {i for c in opened["openedChests"] for i in c["items"]})
+        self.assertGreater(len(opened["items"]), 0)  # The first victory is guaranteed.
+        self.assertFalse(opened["moreReadyChests"])
+        self.assertIsNone(opened["nextReadyChestCursor"])
+        self.assertTrue(any(c["id"] == pending["id"] and not c["hash"] for c in opened["chests"]))
+        self.assertTrue(self.game.state(other)["chests"][0]["ready"])
+        replay = self.game.action(self.token, request)
+        self.assertEqual((replay["openedChests"], replay["items"]), ([], opened["items"]))
+        with self.assertRaises(server.GameError) as repeat:
+            self.claim(first["id"])
+        self.assertEqual(repeat.exception.status, 409)
+
+    def test_bulk_cursor_skips_unavailable_hash_without_losing_its_chest(self):
+        pid = self.play()["me"]["id"]
+        for i in range(1, 4):
+            self.game.db.execute("INSERT INTO chests(player,first,last,zone,height) VALUES(?,?,?,?,?)",
+                                 (pid, i, i, 1, 99+i))
+        self.beacon.tip, self.beacon.missing = 110, {100}
+        action = {"action": "openReadyChests"}
+        with patch.object(server, "BULK_SCAN_LIMIT", 1):
+            section = self.game.action(self.token, action)
+            self.assertEqual(section["openedChests"], [])
+            self.assertTrue(section["moreReadyChests"])
+            cursor = section["nextReadyChestCursor"]
+            section = self.game.action(self.token, dict(action, afterChest=cursor))
+            self.assertEqual([c["first"] for c in section["openedChests"]], [2])
+            self.assertTrue(section["moreReadyChests"])
+            section = self.game.action(self.token, dict(action, afterChest=section["nextReadyChestCursor"]))
+            self.assertEqual([c["first"] for c in section["openedChests"]], [3])
+            self.assertFalse(section["moreReadyChests"])
+        self.beacon.missing.clear()
+        final = self.game.action(self.token, action)
+        self.assertEqual([c["first"] for c in final["openedChests"]], [1])
+        self.assertEqual(final["me"]["opened"], 3)
+
+    def test_bulk_response_cap_preserves_next_ready_row(self):
+        pid = self.play()["me"]["id"]
+        for i in range(1, 4):
+            self.game.db.execute("INSERT INTO chests(player,first,last,zone,height) VALUES(?,?,?,?,?)",
+                                 (pid, i, i, 1, 100))
+        self.beacon.tip = 110
+        action = {"action": "openReadyChests"}
+        with patch.object(server, "BULK_CHEST_LIMIT", 1):
+            section = self.game.action(self.token, action)
+            self.assertEqual([c["first"] for c in section["openedChests"]], [1])
+            self.assertTrue(section["moreReadyChests"])
+        final = self.game.action(self.token, dict(action, afterChest=section["nextReadyChestCursor"]))
+        self.assertEqual([c["first"] for c in final["openedChests"]], [2, 3])
+        self.assertEqual(final["me"]["opened"], 3)
+
     def test_shared_vectors(self):
         data = json.loads((Path(__file__).parent / "vectors.json").read_text(encoding="utf-8"))
         self.assertGreater(len(data["vectors"]), 100)

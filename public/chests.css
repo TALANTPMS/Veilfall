@@ -49,3 +49,6 @@
 @media(prefers-reduced-motion:reduce){.chestRevealResult{animation:none!important}}
 .reduce .chestRevealResult{animation:none}
 @media(pointer:coarse){.openChestBtn kbd{display:none}}
+
+.chestProofList{margin-top:10px;text-align:left;max-height:140px;overflow:auto;color:#c9c4ba}
+.chestProofList summary{cursor:pointer}.chestProofList button{display:block;padding:5px 8px}

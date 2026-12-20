@@ -32,6 +32,9 @@ PUBLIC = Path(__file__).resolve().parent / "public"
 TURN_MS = 2400
 REVIVE_TURNS = 2  # 4.8 seconds on the same deterministic AFK clock.
 BATCH = 600
+BULK_CHEST_LIMIT = 96
+BULK_WIN_LIMIT = 2048
+BULK_SCAN_LIMIT = 512
 RARITIES = ("Обычный", "Необычный", "Редкий", "Эпический",
             "Мифический", "Легендарный", "Ультра", "Нереальный")
 # Baseline weights per million. Keep one seasonal table for both combat and the UI.
@@ -637,6 +640,32 @@ class Game:
             "SELECT item FROM proofs WHERE chest=? ORDER BY item", chest["id"])] if chest["hash"] else [])
         return row
 
+    def _open_chest_row(self, player, chest, block, now):
+        """Award one owned, ready row inside the caller's write transaction."""
+        pid, number = player["id"], chest["id"]
+        self.db.execute("UPDATE chests SET hash=? WHERE id=?", (block, number))
+        for win in range(chest["first"], chest["last"] + 1):
+            found = veil.loot(drop_weights(chest["zone"], win), chest["zone"],
+                              *veil.rolls(block, pid, win, chest["zone"]))
+            if found:
+                item = self._award(pid, player["name"], *found, now, f"Блок {chest['height']}")
+                self.db.execute("INSERT INTO proofs VALUES(?,?,?,?,?,?,?)",
+                                (item, number, pid, win, chest["zone"], chest["height"], block))
+        chest["hash"] = block
+        return self._chest_payload(chest)
+
+    def _record_chest_openings(self, pid, opened, wins):
+        if not opened:
+            return
+        self.db.execute("UPDATE players SET opened=opened+? WHERE id=?", (wins, pid))
+        # Pending rows do not compete with history. Keep every row in this claim
+        # available even when it is older than the ordinary 200 opened rows.
+        keep = tuple(c["id"] for c in opened)
+        slots = ",".join("?" for _ in keep)
+        self.db.execute(f"""DELETE FROM chests WHERE player=? AND hash IS NOT NULL
+            AND id NOT IN ({slots}) AND id < (SELECT id FROM chests WHERE player=? AND hash IS NOT NULL
+            ORDER BY id DESC LIMIT 1 OFFSET 199)""", (pid, *keep, pid))
+
     def _claim_chest(self, token, raw_id):
         with self._transaction() as now:
             player = self._auth(token)
@@ -646,24 +675,41 @@ class Game:
             require(not chest["hash"], "Сундук уже открыт", 409)
             block = self._ready_chest_hash(chest)
             require(block, "Сундук ещё не готов", 409)
-            self.db.execute("UPDATE chests SET hash=? WHERE id=?", (block, number))
-            for win in range(chest["first"], chest["last"] + 1):
-                found = veil.loot(drop_weights(chest["zone"], win), chest["zone"],
-                                  *veil.rolls(block, player["id"], win, chest["zone"]))
-                if found:
-                    item = self._award(player["id"], player["name"], *found, now, f"Блок {chest['height']}")
-                    self.db.execute("INSERT INTO proofs VALUES(?,?,?,?,?,?,?)",
-                                    (item, number, player["id"], win, chest["zone"], chest["height"], block))
-            self.db.execute("UPDATE players SET opened=opened+? WHERE id=?",
-                            (chest["last"] - chest["first"] + 1, player["id"]))
-            # Pending rows must never compete with history or be deleted. Preserve
-            # this exact row even when claiming one older than the recent history.
-            self.db.execute("""DELETE FROM chests WHERE player=? AND hash IS NOT NULL AND id<>? AND id < (
-                SELECT id FROM chests WHERE player=? AND hash IS NOT NULL
-                ORDER BY id DESC LIMIT 1 OFFSET 199)""", (player["id"], number, player["id"]))
-            chest["hash"] = block
+            opened = self._open_chest_row(player, chest, block, now)
+            self._record_chest_openings(player["id"], [opened], chest["last"] - chest["first"] + 1)
             result = self._snapshot(player["id"], self._room(player["room"]), now)
-            result["openedChest"] = self._chest_payload(chest)
+            result["openedChest"] = opened
+            return result
+
+    def _claim_ready_chests(self, token, raw_cursor):
+        with self._transaction() as now:
+            player = self._auth(token)
+            after = self._number(raw_cursor) if raw_cursor is not None else 0
+            pid = player["id"]
+            tip = self.beacon.tip if self.beacon else None
+            candidates = [] if tip is None else self._all("""SELECT * FROM chests
+                WHERE player=? AND hash IS NULL AND id>? AND height>0 AND height<=?
+                ORDER BY id LIMIT ?""", pid, after, tip - veil.DEPTH, BULK_SCAN_LIMIT + 1)
+            opened, wins, cursor, block_cache = [], 0, after, {}
+            more = len(candidates) > BULK_SCAN_LIMIT
+            for chest in candidates[:BULK_SCAN_LIMIT]:
+                height = chest["height"]
+                if height not in block_cache:
+                    block_cache[height] = self._ready_chest_hash(chest)
+                block = block_cache[height]
+                if block:
+                    count = chest["last"] - chest["first"] + 1
+                    # A pre-existing oversized row must still be claimable atomically.
+                    if len(opened) >= BULK_CHEST_LIMIT or (opened and wins + count > BULK_WIN_LIMIT):
+                        more = True
+                        break
+                    opened.append(self._open_chest_row(player, chest, block, now))
+                    wins += count
+                cursor = chest["id"]
+            self._record_chest_openings(pid, opened, wins)
+            result = self._snapshot(pid, self._room(player["room"]), now)
+            result.update(openedChests=opened, moreReadyChests=more,
+                          nextReadyChestCursor=cursor if more else None)
             return result
 
     def _award(self, pid, name, tier, variant, at, source="Добыча"):
@@ -930,6 +976,8 @@ class Game:
         if action == "openChest":
             # Claiming inventory loot cannot affect a battle already in progress.
             return self._claim_chest(token, data.get("chest"))
+        if action == "openReadyChests":
+            return self._claim_ready_chests(token, data.get("afterChest"))
         # Finish pending history in bounded commits before commands can change gear or membership.
         while True:
             with self._transaction() as now:

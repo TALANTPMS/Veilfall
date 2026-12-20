@@ -10,7 +10,7 @@ No install, no wallet, no account. English and Russian.
 
 ## For judges: three minutes
 
-1. **Play.** [Open the game](https://veilfall-production.up.railway.app/), type a name and watch. Win a fight, wait for its Testnet block to be confirmed, then click **Open chest**. The first chest always holds an item. Block timing varies.
+1. **Play.** [Open the game](https://veilfall-production.up.railway.app/), type a name and watch. Win a fight, wait for its Testnet block to be confirmed, then click **Open chest** (or **Open all ready chests** if several have accumulated). The first chest always holds an item. Block timing varies.
 2. **Check your chest.** After opening, press **Verify result**. Your browser asks a public explorer for the block hash, repeats the calculation and shows every step. Change one digit of the hash and the check fails.
 3. **See a real purchase.** [This testnet transaction](https://testnet.cipherscan.app/tx/7872893ab9e272ea95d1a629b61a343b3d804e35f3226f018fe556350f7566c8) bought an item in the game. The explorer shows a fee and two Ironwood actions. It does not show who paid, how much or for what.
 
@@ -33,7 +33,7 @@ The game was written during Build Weekend, on 20 December 2026. The Manrope and 
 **How does it work?**
 
 1. Your hero fights on its own, also after you close the page. Gear changes the look, the numbers and the skills. Up to three heroes can fight as a party.
-2. Every victory seals a chest to a future block. Its hash decides the loot. After confirmation, the player opens the chest by clicking **Open chest** or pressing **E** under the arena.
+2. Every victory seals a chest to a future block. Its hash decides the loot. After confirmation, the player opens every ready chest with one click or by pressing **E** under the arena. Chests still awaiting a block remain sealed.
 3. Spare common gear becomes coins for upgrades. Rare gear and better can be sold on the market.
 4. The Keeper's shop always has six specific items. The game sells items, never chances.
 
