@@ -2,15 +2,19 @@
 
 **A browser RPG where a Zcash block opens every chest.** Win a fight and the game names a testnet block that does not exist yet. When it is mined, its hash decides your loot. Anyone can check it, with no wallet and no trust in our server. Rare items can be bought with a shielded testnet payment that does not show the buyer, the amount or the item on the chain.
 
+### [▶ Play now](https://veilfall-git-vercel-preview-talants-projects-1f586adf.vercel.app/)
+
+No install, no wallet, no account. English and Russian.
+
 ![A hero in the forest. Under the arena, a sealed chest waits for a testnet block](docs/battle.webp)
 
 ## For judges: three minutes
 
-1. **Play.** Open the game, type a name and watch. The first chest always holds an item and usually opens within two minutes. Testnet blocks set the pace, so it can take four.
+1. **Play.** [Open the game](https://veilfall-git-vercel-preview-talants-projects-1f586adf.vercel.app/), type a name and watch. The first chest always holds an item and usually opens within two minutes. Testnet blocks set the pace, so it can take four.
 2. **Check your chest.** Press **Check this chest**. Your browser asks a public explorer for the block hash, repeats the calculation and shows every step. Change one digit of the hash and the check fails.
 3. **See a real purchase.** [This testnet transaction](https://testnet.cipherscan.app/tx/7872893ab9e272ea95d1a629b61a343b3d804e35f3226f018fe556350f7566c8) bought an item in the game. The explorer shows a fee and two Ironwood actions. It does not show who paid, how much or for what.
 
-Run it locally with one command and no packages: `python server.py`, then open <http://127.0.0.1:8080>.
+You can also run it yourself with one command and no packages: `python server.py`, then open <http://127.0.0.1:8080>.
 
 ## 1. Team
 
@@ -85,14 +89,14 @@ python demo.py --showcase         # http://127.0.0.1:8081, all zones and a prete
 - Progress is stored in `game.sqlite3`. Use `--db PATH` for another file.
 - To play from a phone in the same network, add `--host 0.0.0.0`.
 - Real testnet payments need a receiving wallet. [`deploy/TESTNET.md`](deploy/TESTNET.md) has the steps. Without one the shop says that the wallet is not connected.
-- [`deploy/railway.Dockerfile`](deploy/railway.Dockerfile) builds a hosted copy with its database on `/data`.
+- The public copy runs on Vercel functions with one shared snapshot in Postgres: [`hosted.py`](hosted.py), [`deploy/VERCEL.md`](deploy/VERCEL.md). [`deploy/railway.Dockerfile`](deploy/railway.Dockerfile) builds an ordinary server with its database on `/data`.
 
 `--showcase` is for looking at late zones and the market. Its loot is scripted and carries no proof, and the game labels it as a test.
 
 ## 6. Testing
 
 ```bash
-python -m unittest                # 68 tests, 2 are skipped without PostgreSQL
+python -m unittest                # 73 tests, 3 are skipped without PostgreSQL
 python check_vectors.py           # 224 shared vectors passed in Python and JavaScript
 ```
 
@@ -102,7 +106,7 @@ Failure cases covered by tests include:
 
 - **Chests:** the block is not mined or not confirmed yet, the network is gone, the server restarts, the hero is absent, a chest opens once, changed data is noticed.
 - **Payments:** wrong amount, a listing that is already sold or expired, the same payment read again, a payment to another address, an unsynced wallet, the wrong network.
-- **Server:** two buyers at once, too many new heroes, old saves, malformed requests.
+- **Server:** two buyers at once, two hosted instances with one game, too many new heroes, old saves, malformed requests.
 
 On 20 December 2026 we also ran on the public testnet:
 
@@ -123,6 +127,7 @@ Both wallets in the purchase were ours, and the item was placed in the shop for 
   - The chest check asks one explorer. The hash can be compared by height in any other testnet explorer or node.
   - A testnet miner could in theory discard a block to avoid an unwanted result.
   - A listing disappears when it is paid, so the time of a sale can be compared with transactions on the chain.
+  - The public copy uses free hosting plans with monthly limits. If it is down, `python server.py` runs the same game.
   - Testnet blocks are irregular. The longest wait for a first item in our runs was 219 seconds.
   - An account is a key in your browser. Copy it in Settings before you clear browser data.
 - Test funds only. This is a prototype, do not use it with real ZEC.
